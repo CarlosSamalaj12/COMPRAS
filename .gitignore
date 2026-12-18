@@ -1,0 +1,19 @@
+.tmp/
+*.log
+.DS_Store
+Thumbs.db
+
+# Dependencias y compilaciones
+node_modules/
+dist/
+
+# Variables de entorno locales (mantener *.env.example)
+.env
+.env.local
+.env.*.local
+
+# Base de datos SQLite local y archivos subidos
+backend/data/*.db
+backend/data/*.db-shm
+backend/data/*.db-wal
+backend/uploads/

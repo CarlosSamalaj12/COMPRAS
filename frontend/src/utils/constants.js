@@ -1,0 +1,71 @@
+export const ROLES = Object.freeze({
+  ADMIN: 'admin',
+  COMPRAS: 'compras',
+  SOLICITANTE: 'solicitante'
+});
+
+export const ROLE_OPTIONS = [
+  { value: 'solicitante', label: 'Solicitante (área operativa)' },
+  { value: 'compras', label: 'Encargado de Compras' },
+  { value: 'admin', label: 'Administrador' }
+];
+
+export const ROLE_META = {
+  admin: { label: 'Administrador', tone: 'violet' },
+  compras: { label: 'Compras', tone: 'teal' },
+  solicitante: { label: 'Solicitante', tone: 'neutral' }
+};
+
+// Los valores deben coincidir exactamente con el backend.
+export const REQUEST_STATUS = Object.freeze({
+  EN_BODEGA: 'En Bodega',
+  NO_PROCESADO: 'No Procesado',
+  ENTREGA_PARCIAL: 'Entrega parcial',
+  CANCELADO: 'Se Cancelo el pedido',
+  NO_AUTORIZADO: 'No Autorizado',
+  EN_TRANSITO: 'En Transito',
+  EN_COTIZACION: 'En cotización',
+  ENTREGADO: 'Entregado a Depto.'
+});
+
+export const STATUS_LIST = [
+  { value: REQUEST_STATUS.NO_PROCESADO, tone: 'neutral', short: 'No Procesado' },
+  { value: REQUEST_STATUS.EN_COTIZACION, tone: 'violet', short: 'En cotización' },
+  { value: REQUEST_STATUS.EN_TRANSITO, tone: 'cyan', short: 'En Transito' },
+  { value: REQUEST_STATUS.EN_BODEGA, tone: 'teal', short: 'En Bodega' },
+  { value: REQUEST_STATUS.ENTREGA_PARCIAL, tone: 'amber', short: 'Entrega parcial' },
+  { value: REQUEST_STATUS.ENTREGADO, tone: 'green', short: 'Entregado a Depto.' },
+  { value: REQUEST_STATUS.CANCELADO, tone: 'dark', short: 'Se Cancelo el pedido' },
+  { value: REQUEST_STATUS.NO_AUTORIZADO, tone: 'red', short: 'No Autorizado' }
+];
+
+export const DEFAULT_ARCHIVED_STATUSES = Object.freeze([
+  REQUEST_STATUS.ENTREGADO,
+  REQUEST_STATUS.CANCELADO
+]);
+
+export const CLOSED_ARCHIVED_PRESET = Object.freeze([
+  REQUEST_STATUS.ENTREGADO,
+  REQUEST_STATUS.CANCELADO,
+  REQUEST_STATUS.NO_AUTORIZADO
+]);
+
+export const STATUS_META = Object.fromEntries(STATUS_LIST.map((item) => [item.value, item]));
+
+export const STATUS_OPTIONS = STATUS_LIST.map((item) => ({ value: item.value, label: item.value }));
+
+export const SOCKET_EVENTS = Object.freeze({
+  REQUEST_CREATED: 'request:created',
+  REQUEST_UPDATED: 'request:updated',
+  ARCHIVE_CONFIG_UPDATED: 'requests:archive-config-updated',
+  REPORT_UPDATED: 'report:updated',
+  DAILY_CHANGED: 'daily:changed',
+  ACTIVITY_CREATED: 'activity:created',
+  USER_UPDATED: 'user:updated',
+  USER_DELETED: 'user:deleted',
+  AREA_CHANGED: 'area:changed',
+  PASSKEY_CHANGED: 'passkey:changed'
+});
+
+export const REQUEST_PAGE_SIZE = 12;
+export const REPORT_ITEM_LIMIT = 200;
