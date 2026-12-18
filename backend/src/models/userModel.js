@@ -47,7 +47,7 @@ function buildListQuery({ role, areaId, active, search, purchasingOnly } = {}) {
     params.push(like, like);
   }
   if (purchasingOnly) {
-    where.push("a.is_purchasing = 1 AND a.active = 1 AND u.role IN ('compras', 'admin')");
+    where.push("a.is_purchasing = 1 AND a.active = 1 AND u.role IN ('compras', 'admin', 'autorizador')");
   }
 
   return { clause: where.length ? `WHERE ${where.join(' AND ')}` : '', params };
@@ -67,6 +67,34 @@ export const userModel = {
     return this.list(filters);
   },
 
+  listPurchasingStaffIds() {
+    return all("SELECT id FROM users WHERE active = 1 AND role IN ('compras', 'admin', 'autorizador')").map(
+      (row) => Number(row.id)
+    );
+  },
+
+  listComprasIds() {
+    return all("SELECT id FROM users WHERE active = 1 AND role = 'compras'").map((row) => Number(row.id));
+  },
+
+  listApprovers({ includeAdminsFallback = false } = {}) {
+    const dedicated = all(
+      `${SELECT_BASE} WHERE u.active = 1 AND u.role = 'autorizador' ORDER BY u.name COLLATE NOCASE ASC`
+    ).map((row) => toUser(row));
+    if (dedicated.length > 0 || !includeAdminsFallback) return dedicated;
+    return all(
+      `${SELECT_BASE} WHERE u.active = 1 AND u.role = 'admin' ORDER BY u.name COLLATE NOCASE ASC`
+    ).map((row) => toUser(row));
+  },
+
+  listApproverIds({ includeAdminsFallback = true } = {}) {
+    const dedicated = all("SELECT id FROM users WHERE active = 1 AND role = 'autorizador'").map((row) =>
+      Number(row.id)
+    );
+    if (dedicated.length > 0 || !includeAdminsFallback) return dedicated;
+    return all("SELECT id FROM users WHERE active = 1 AND role = 'admin'").map((row) => Number(row.id));
+  },
+
   findById(id) {
     return toUser(get(`${SELECT_BASE} WHERE u.id = ?`, [id]));
   },
@@ -84,7 +112,9 @@ export const userModel = {
   },
 
   countActiveAdmins() {
-    return Number(get("SELECT COUNT(*) AS total FROM users WHERE role = 'admin' AND active = 1").total);
+    return Number(
+      get("SELECT COUNT(*) AS total FROM users WHERE role IN ('admin', 'autorizador') AND active = 1").total
+    );
   },
 
   create({ name, email, passwordHash, role, areaId, active = true }) {

@@ -1,4 +1,5 @@
 import {
+  APPROVAL_STATUS,
   DEFAULT_ARCHIVED_STATUSES,
   DEFAULT_REQUEST_STATUS,
   REQUEST_STATUS,
@@ -6,13 +7,18 @@ import {
   ROLES
 } from '../config/constants.js';
 import { areaModel } from '../models/areaModel.js';
+import { dailyShoppingModel } from '../models/dailyShoppingModel.js';
 import { requestModel } from '../models/requestModel.js';
 import { settingsModel } from '../models/settingsModel.js';
 import { userModel } from '../models/userModel.js';
 import { badRequest, forbidden, notFound } from '../utils/AppError.js';
+import { nowIso, todayDateOnly } from '../utils/dates.js';
 import { pushService } from './pushService.js';
 import {
+  emitApprovalDecided,
+  emitApprovalRequested,
   emitArchiveConfigUpdated,
+  emitReminderConfigUpdated,
   emitReportUpdated,
   emitRequestCreated,
   emitRequestUpdated
@@ -32,6 +38,20 @@ const STATUS_TONE = {
 };
 
 const ARCHIVE_SETTING_KEY = 'request_archive_statuses';
+const REMINDER_SETTING_KEY = 'daily_reminder_config';
+const DEFAULT_REMINDER_CONFIG = Object.freeze({ enabled: true, time: '08:00' });
+const TERMINAL_SCHEDULE_STATUSES = Object.freeze([
+  REQUEST_STATUS.ENTREGADO,
+  REQUEST_STATUS.CANCELADO,
+  REQUEST_STATUS.NO_AUTORIZADO
+]);
+const TERMINAL_STATUS_SET = new Set(TERMINAL_SCHEDULE_STATUSES);
+const BLOCKED_WHILE_PENDING_APPROVAL = new Set([
+  REQUEST_STATUS.EN_TRANSITO,
+  REQUEST_STATUS.EN_BODEGA,
+  REQUEST_STATUS.ENTREGA_PARCIAL,
+  REQUEST_STATUS.ENTREGADO
+]);
 const VALID_STATUS_SET = new Set(REQUEST_STATUS_VALUES);
 
 function normalizeArchivedStatuses(statuses) {
@@ -48,7 +68,11 @@ function normalizeArchivedStatuses(statuses) {
 const truncate = (text, max = 140) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 function isPurchasingRole(role) {
-  return role === ROLES.COMPRAS || role === ROLES.ADMIN;
+  return role === ROLES.COMPRAS || role === ROLES.ADMIN || role === ROLES.AUTORIZADOR;
+}
+
+function isApproverRole(role) {
+  return role === ROLES.AUTORIZADOR || role === ROLES.ADMIN;
 }
 
 function itemsSummary(request) {
@@ -96,6 +120,10 @@ function validateDeliveredIdsForRequest(request, deliveredItemIds) {
 export const requestService = {
   listAssignees(areaId = null) {
     return userModel.listAssignees(areaId);
+  },
+
+  listApprovers() {
+    return userModel.listApprovers({ includeAdminsFallback: true });
   },
 
   getArchiveConfig() {
@@ -157,9 +185,13 @@ export const requestService = {
         : archiveConfig.archivedStatuses;
 
     const counts = requestModel.countsByStatus(baseFilters);
-    const filters = { ...baseFilters, status: query.status || undefined };
+    const filters = {
+      ...baseFilters,
+      status: query.status || undefined,
+      approvalStatus: query.approvalStatus || undefined
+    };
 
-    if (!filters.status) {
+    if (!filters.status && !filters.approvalStatus) {
       if (query.view === 'active') {
         filters.excludeStatuses = effectiveArchivedStatuses;
       } else if (query.view === 'archived') {
@@ -191,7 +223,7 @@ export const requestService = {
 
   async create(user, payload, files = []) {
     const uploadedFiles = Array.isArray(files) ? files : files ? [files] : [];
-    const areaId = user.areaId != null ? user.areaId : user.role === ROLES.ADMIN ? payload.areaId : null;
+    const areaId = user.areaId != null ? user.areaId : isApproverRole(user.role) ? payload.areaId : null;
     if (areaId == null) throw badRequest('Debes tener un área de uso asignada para crear solicitudes.');
 
     const area = areaModel.findById(areaId);
@@ -300,6 +332,15 @@ export const requestService = {
     const hasItemSelection = Array.isArray(deliveredItemIds);
     if (current.status === status && !hasItemSelection) return current;
 
+    if (
+      current.approvalStatus === APPROVAL_STATUS.PENDING &&
+      BLOCKED_WHILE_PENDING_APPROVAL.has(status)
+    ) {
+      throw badRequest(
+        'Esta solicitud está pendiente de autorización. Espera la aprobación antes de avanzar la compra o cancela la solicitud de autorización.'
+      );
+    }
+
     if (hasItemSelection) {
       validateDeliveredIdsForRequest(current, deliveredItemIds);
     }
@@ -369,6 +410,11 @@ export const requestService = {
 
     const current = requestModel.findById(id);
     if (!current) throw notFound('Solicitud no encontrada.');
+    if (current.approvalStatus === APPROVAL_STATUS.PENDING) {
+      throw badRequest(
+        'Esta solicitud está pendiente de autorización. Espera la aprobación antes de registrar entregas.'
+      );
+    }
     validateDeliveredIdsForRequest(current, deliveredItemIds);
 
     const uniqueIds = [...new Set(deliveredItemIds.map(Number))];
@@ -431,7 +477,453 @@ export const requestService = {
 
   listHistory(user, id) {
     const request = this.getById(user, id);
-    return requestModel.listHistory(request.id);
+    const raw = requestModel.listHistory(request.id);
+    const nowMs = Date.now();
+    return raw.map((entry, index) => {
+      const startMs = new Date(entry.createdAt).getTime();
+      const nextEntry = raw[index + 1];
+      const endMs = nextEntry ? new Date(nextEntry.createdAt).getTime() : nowMs;
+      const durationMs =
+        Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.max(0, endMs - startMs) : 0;
+      return {
+        ...entry,
+        durationMs,
+        isCurrent: index === raw.length - 1
+      };
+    });
+  },
+
+  getReminderConfig() {
+    const saved = settingsModel.getJson(REMINDER_SETTING_KEY, { ...DEFAULT_REMINDER_CONFIG });
+    const value = saved.value || DEFAULT_REMINDER_CONFIG;
+    return {
+      enabled: value.enabled !== false,
+      time: typeof value.time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.time)
+        ? value.time
+        : DEFAULT_REMINDER_CONFIG.time,
+      updatedByName: saved.updatedByName,
+      updatedAt: saved.updatedAt
+    };
+  },
+
+  updateReminderConfig(user, { enabled, time }) {
+    if (!isPurchasingRole(user.role)) {
+      throw forbidden('Solo Compras o un administrador pueden configurar la alerta diaria.');
+    }
+    settingsModel.setJson(REMINDER_SETTING_KEY, { enabled: Boolean(enabled), time }, {
+      updatedById: user.id,
+      updatedByName: user.name
+    });
+    const config = this.getReminderConfig();
+    emitReminderConfigUpdated(config);
+    activityService.record(user, {
+      category: ACTIVITY_CATEGORIES.CONFIG,
+      action: 'reminder_config.updated',
+      tone: 'teal',
+      entityType: 'reminder_config',
+      title: 'Alerta diaria de seguimiento actualizada',
+      changeSummary: config.enabled ? `Activa · ${config.time}` : 'Desactivada',
+      details: config.enabled
+        ? `Notificación Push diaria programada a las ${config.time} cuando haya compras para hoy o atrasadas.`
+        : 'Las notificaciones automáticas diarias fueron pausadas.'
+    });
+    return config;
+  },
+
+  todaySummary(user = null) {
+    const today = todayDateOnly();
+    const activeRequests = requestModel.listActiveForSchedule({
+      excludeStatuses: [...TERMINAL_SCHEDULE_STATUSES],
+      limit: 150
+    });
+
+    const overdueRequests = [];
+    const dueTodayRequests = [];
+    const upcomingRequests = [];
+
+    for (const req of activeRequests) {
+      if (req.requestDate < today) overdueRequests.push(req);
+      else if (req.requestDate === today) dueTodayRequests.push(req);
+      else upcomingRequests.push(req);
+    }
+
+    const allPendingApprovals = requestModel.listPendingApprovals(50);
+    const pendingApprovals = user
+      ? allPendingApprovals.filter(
+          (req) =>
+            !req.approvalTargetId ||
+            req.approvalTargetId === user.id ||
+            user.role === ROLES.ADMIN ||
+            user.role === ROLES.COMPRAS
+        )
+      : allPendingApprovals;
+
+    const dailyTodayAll = dailyShoppingModel.listByDate(today);
+    const dailyTodayPending = dailyTodayAll.filter((item) => !item.completed && !item.cancelled);
+    const dailyTodayCompleted = dailyTodayAll.filter((item) => item.completed).length;
+    const dailyUpcoming = dailyShoppingModel.listUpcoming(today, 20);
+
+    const overdue = overdueRequests.length;
+    const dueToday = dueTodayRequests.length;
+    const dailyPending = dailyTodayPending.length;
+    const upcoming = upcomingRequests.length + dailyUpcoming.length;
+    const pendingApprovalsCount = pendingApprovals.length;
+
+    const urgentRequestIds = new Set([
+      ...overdueRequests.map((r) => r.id),
+      ...dueTodayRequests.map((r) => r.id),
+      ...(user && isApproverRole(user.role) ? pendingApprovals.map((r) => r.id) : [])
+    ]);
+
+    return {
+      today,
+      generatedAt: new Date().toISOString(),
+      reminderConfig: this.getReminderConfig(),
+      counts: {
+        overdue,
+        dueToday,
+        dailyTodayPending: dailyPending,
+        dailyTodayCompleted,
+        upcoming,
+        pendingApprovals: pendingApprovalsCount,
+        urgentTotal: urgentRequestIds.size + dailyPending
+      },
+      pendingApprovals,
+      overdueRequests,
+      dueTodayRequests,
+      upcomingRequests: upcomingRequests.slice(0, 20),
+      dailyToday: dailyTodayAll,
+      dailyUpcoming
+    };
+  },
+
+  requestApproval(user, id, { targetApproverId = null, note = '' } = {}) {
+    if (!isPurchasingRole(user.role)) {
+      throw forbidden('Solo Compras o un administrador pueden solicitar autorización.');
+    }
+
+    const current = requestModel.findById(id);
+    if (!current) throw notFound('Solicitud no encontrada.');
+    if (TERMINAL_STATUS_SET.has(current.status)) {
+      throw badRequest('No puedes solicitar autorización para una solicitud ya cerrada.');
+    }
+    if (current.approvalStatus === APPROVAL_STATUS.PENDING) {
+      throw badRequest('Esta solicitud ya está esperando autorización.');
+    }
+
+    let targetId = null;
+    let targetName = 'Todos los autorizadores';
+    let recipientIds = [];
+
+    if (targetApproverId != null) {
+      const target = userModel.findById(targetApproverId);
+      if (!target || !target.active || !isApproverRole(target.role)) {
+        throw badRequest('Selecciona un usuario Autorizador o Administrador activo.');
+      }
+      targetId = target.id;
+      targetName = target.name;
+      recipientIds = [target.id];
+    } else {
+      recipientIds = userModel.listApproverIds({ includeAdminsFallback: true });
+      if (recipientIds.length === 0) {
+        throw badRequest('No hay usuarios Autorizadores ni Administradores activos para recibir la solicitud.');
+      }
+    }
+
+    const cleanNote = String(note || '').trim();
+    const updated = requestModel.updateApproval(id, {
+      approvalStatus: APPROVAL_STATUS.PENDING,
+      approvalRequestedById: user.id,
+      approvalRequestedByName: user.name,
+      approvalRequestedAt: nowIso(),
+      approvalTargetId: targetId,
+      approvalTargetName: targetName,
+      approvalRequestNote: cleanNote,
+      approvalDecidedById: null,
+      approvalDecidedByName: '',
+      approvalDecidedAt: null,
+      approvalDecisionNote: ''
+    });
+
+    const historyNote = cleanNote
+      ? `Solicitó autorización a ${targetName}: ${cleanNote}`
+      : `Solicitó autorización de compra a ${targetName}`;
+
+    requestModel.addHistory({
+      requestId: id,
+      fromStatus: current.status,
+      toStatus: current.status,
+      changedById: user.id,
+      changedByName: user.name,
+      note: historyNote
+    });
+
+    emitRequestUpdated(updated, current.status);
+    emitApprovalRequested(updated, recipientIds);
+    emitReportUpdated();
+    activityService.record(user, {
+      category: ACTIVITY_CATEGORIES.STATUS,
+      action: 'request.approval_requested',
+      tone: 'amber',
+      entityType: 'request',
+      entityId: id,
+      title: `Autorización solicitada · Solicitud #${id}`,
+      changeSummary: `Para: ${targetName}`,
+      details: cleanNote || `${updated.areaName} · ${truncate(itemsSummary(updated), 140)}`
+    });
+
+    const pushRecipients = recipientIds.filter((uid) => uid !== user.id);
+    if (pushRecipients.length > 0) {
+      void pushService
+        .sendToUsers(pushRecipients, {
+          title: `Autorización requerida · Pedido #${updated.id}`,
+          body: truncate(
+            `${updated.areaName}: ${cleanNote || itemsSummary(updated)}`,
+            120
+          ),
+          url: '/today',
+          tag: `approval-request-${updated.id}`,
+          type: 'request:approval-requested',
+          requestId: updated.id,
+          urgency: 'high'
+        })
+        .catch((error) => console.error('[push] notifyApprovalRequested:', error));
+    }
+
+    return updated;
+  },
+
+  cancelApprovalRequest(user, id) {
+    if (!isPurchasingRole(user.role)) {
+      throw forbidden('No tienes permiso para cancelar la solicitud de autorización.');
+    }
+    const current = requestModel.findById(id);
+    if (!current) throw notFound('Solicitud no encontrada.');
+    if (current.approvalStatus !== APPROVAL_STATUS.PENDING) {
+      throw badRequest('Esta solicitud no tiene una autorización pendiente.');
+    }
+
+    const updated = requestModel.updateApproval(id, {
+      approvalStatus: APPROVAL_STATUS.NONE,
+      approvalRequestedById: null,
+      approvalRequestedByName: '',
+      approvalRequestedAt: null,
+      approvalTargetId: null,
+      approvalTargetName: '',
+      approvalRequestNote: ''
+    });
+
+    requestModel.addHistory({
+      requestId: id,
+      fromStatus: current.status,
+      toStatus: current.status,
+      changedById: user.id,
+      changedByName: user.name,
+      note: 'Solicitud de autorización cancelada'
+    });
+
+    emitRequestUpdated(updated, current.status);
+    emitReportUpdated();
+    activityService.record(user, {
+      category: ACTIVITY_CATEGORIES.STATUS,
+      action: 'request.approval_cancelled',
+      tone: 'neutral',
+      entityType: 'request',
+      entityId: id,
+      title: `Autorización cancelada · Solicitud #${id}`,
+      changeSummary: 'Se retiró la solicitud de autorización',
+      details: updated.areaName
+    });
+
+    return updated;
+  },
+
+  decideApproval(user, id, { decision, note = '' }) {
+    if (!isApproverRole(user.role)) {
+      throw forbidden('Solo un Autorizador o Administrador puede aprobar o rechazar compras.');
+    }
+
+    const current = requestModel.findById(id);
+    if (!current) throw notFound('Solicitud no encontrada.');
+    if (TERMINAL_STATUS_SET.has(current.status)) {
+      throw badRequest('Esta solicitud ya está cerrada.');
+    }
+
+    const cleanNote = String(note || '').trim();
+    const isApproved = decision === APPROVAL_STATUS.APPROVED;
+    const autoMovedToQuote = isApproved && current.status === REQUEST_STATUS.NO_PROCESADO;
+    const nextStatus = isApproved
+      ? autoMovedToQuote
+        ? REQUEST_STATUS.EN_COTIZACION
+        : current.status
+      : REQUEST_STATUS.NO_AUTORIZADO;
+
+    const updated = requestModel.updateApproval(id, {
+      approvalStatus: isApproved ? APPROVAL_STATUS.APPROVED : APPROVAL_STATUS.REJECTED,
+      approvalDecidedById: user.id,
+      approvalDecidedByName: user.name,
+      approvalDecidedAt: nowIso(),
+      approvalDecisionNote: cleanNote,
+      status: nextStatus
+    });
+
+    const historyNote = isApproved
+      ? cleanNote
+        ? `Compra autorizada por ${user.name}: ${cleanNote}`
+        : autoMovedToQuote
+          ? `Compra autorizada por ${user.name} · pasó automáticamente a En cotización`
+          : `Compra autorizada por ${user.name}`
+      : cleanNote
+        ? `Compra no autorizada por ${user.name}: ${cleanNote}`
+        : `Compra no autorizada por ${user.name}`;
+
+    requestModel.addHistory({
+      requestId: id,
+      fromStatus: current.status,
+      toStatus: nextStatus,
+      changedById: user.id,
+      changedByName: user.name,
+      note: historyNote
+    });
+
+    const comprasIds = userModel.listComprasIds();
+    const notifyIds = [
+      ...new Set([
+        current.approvalRequestedById,
+        current.assignedToId,
+        ...comprasIds
+      ].filter((uid) => uid != null && uid !== user.id))
+    ];
+
+    emitRequestUpdated(updated, current.status);
+    emitApprovalDecided(updated, decision, notifyIds);
+    emitReportUpdated();
+    activityService.record(user, {
+      category: ACTIVITY_CATEGORIES.STATUS,
+      action: isApproved ? 'request.approved' : 'request.rejected',
+      tone: isApproved ? 'green' : 'red',
+      entityType: 'request',
+      entityId: id,
+      title: isApproved
+        ? `Compra autorizada · Solicitud #${id}`
+        : `Compra no autorizada · Solicitud #${id}`,
+      changeSummary: isApproved
+        ? autoMovedToQuote
+          ? `Autorizada · ${current.status} → ${nextStatus}`
+          : 'Autorizada para compra'
+        : `${current.status} → ${nextStatus}`,
+      details: cleanNote || `${updated.areaName} · ${truncate(itemsSummary(updated), 140)}`
+    });
+
+    const pushIds = [
+      ...new Set([
+        ...notifyIds,
+        ...(!isApproved && updated.requesterId && updated.requesterId !== user.id
+          ? [updated.requesterId]
+          : [])
+      ])
+    ];
+
+    if (pushIds.length > 0) {
+      void pushService
+        .sendToUsers(pushIds, {
+          title: isApproved
+            ? `Se autorizó la compra del pedido #${updated.id}`
+            : `Pedido #${updated.id} no autorizado`,
+          body: truncate(
+            isApproved
+              ? `${user.name} autorizó ${updated.areaName}: ${cleanNote || itemsSummary(updated)}`
+              : `${user.name} rechazó ${updated.areaName}${cleanNote ? `: ${cleanNote}` : ''}`,
+            120
+          ),
+          url: '/today',
+          tag: `approval-decision-${updated.id}`,
+          type: 'request:approval-decided',
+          requestId: updated.id,
+          decision,
+          urgency: 'high'
+        })
+        .catch((error) => console.error('[push] notifyApprovalDecided:', error));
+    }
+
+    return { request: updated, autoMovedToQuote };
+  },
+
+  updateSupplier(user, id, { supplierContact, supplierDetails, notes }) {
+    if (!isPurchasingRole(user.role)) {
+      throw forbidden('Solo Compras o un administrador pueden registrar proveedor o cotización.');
+    }
+    const current = requestModel.findById(id);
+    if (!current) throw notFound('Solicitud no encontrada.');
+
+    const nextContact = supplierContact !== undefined ? supplierContact : current.supplierContact;
+    const nextDetails = supplierDetails !== undefined ? supplierDetails : current.supplierDetails;
+    const nextNotes = notes !== undefined ? notes : current.notes;
+
+    const hasQuoteData = Boolean(nextContact.trim() || nextDetails.trim() || nextNotes.trim());
+    const autoMovedToQuote = current.status === REQUEST_STATUS.NO_PROCESADO && hasQuoteData;
+    const nextStatus = autoMovedToQuote ? REQUEST_STATUS.EN_COTIZACION : current.status;
+
+    const updated = requestModel.updateSupplier(id, {
+      supplierContact: nextContact,
+      supplierDetails: nextDetails,
+      notes: nextNotes,
+      status: nextStatus
+    });
+
+    if (autoMovedToQuote) {
+      const autoNote = nextDetails.trim() || nextContact.trim()
+        ? `Proveedor registrado (${nextDetails.trim() || nextContact.trim()}) · pasó automáticamente a En cotización`
+        : 'Datos de cotización registrados · pasó automáticamente a En cotización';
+      requestModel.addHistory({
+        requestId: id,
+        fromStatus: current.status,
+        toStatus: nextStatus,
+        changedById: user.id,
+        changedByName: user.name,
+        note: autoNote
+      });
+      activityService.record(user, {
+        category: ACTIVITY_CATEGORIES.STATUS,
+        action: 'request.status_changed',
+        tone: 'violet',
+        entityType: 'request',
+        entityId: id,
+        title: `Cotización iniciada · Solicitud #${id}`,
+        changeSummary: `${current.status} → ${nextStatus}`,
+        details: `${updated.areaName} · ${autoNote}`
+      });
+    } else {
+      activityService.record(user, {
+        category: ACTIVITY_CATEGORIES.REQUESTS,
+        action: 'request.updated',
+        tone: 'cyan',
+        entityType: 'request',
+        entityId: id,
+        title: `Proveedor/notas actualizados · Solicitud #${id}`,
+        changeSummary: nextDetails.trim() || nextContact.trim() || 'Observaciones actualizadas',
+        details: updated.areaName
+      });
+    }
+
+    emitRequestUpdated(updated, current.status);
+    emitReportUpdated();
+
+    if (autoMovedToQuote && updated.requesterId != null && updated.requesterId !== user.id) {
+      void pushService
+        .sendToUsers([updated.requesterId], {
+          title: `Solicitud #${updated.id}: ${nextStatus}`,
+          body: truncate(itemsSummary(updated), 100),
+          url: '/requests',
+          tag: `request-status-${updated.id}`,
+          type: 'request:updated',
+          requestId: updated.id,
+          status: nextStatus
+        })
+        .catch((error) => console.error('[push] notifySupplierAutoQuote:', error));
+    }
+
+    return { request: updated, autoMovedToQuote };
   }
 };
 

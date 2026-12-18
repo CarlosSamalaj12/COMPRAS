@@ -15,9 +15,13 @@ function assertUniqueEmail(email, exceptId = null) {
   if (existing && existing.id !== exceptId) throw conflict('Ya existe un usuario con ese correo.');
 }
 
+function isAdminRole(role) {
+  return role === ROLES.ADMIN || role === ROLES.AUTORIZADOR;
+}
+
 function resolveAreaForRole(role, areaId) {
   if (areaId == null) {
-    if (role === ROLES.ADMIN) return null;
+    if (isAdminRole(role)) return null;
     throw badRequest('Debes asignar un área de uso al usuario.');
   }
 
@@ -82,7 +86,7 @@ export const userService = {
       if (nextActive !== current.active) throw forbidden('No puedes desactivar tu propio usuario.');
     }
 
-    if (current.role === ROLES.ADMIN && current.active && (nextRole !== ROLES.ADMIN || !nextActive)) {
+    if (isAdminRole(current.role) && current.active && (!isAdminRole(nextRole) || !nextActive)) {
       if (userModel.countActiveAdmins() <= 1) {
         throw conflict('Debe existir al menos un administrador activo.');
       }
@@ -128,7 +132,7 @@ export const userService = {
     const current = userModel.findById(id);
     if (!current) throw notFound('Usuario no encontrado.');
     if (actor.id === id) throw forbidden('No puedes eliminar tu propio usuario.');
-    if (current.role === ROLES.ADMIN && current.active && userModel.countActiveAdmins() <= 1) {
+    if (isAdminRole(current.role) && current.active && userModel.countActiveAdmins() <= 1) {
       throw conflict('Debe existir al menos un administrador activo.');
     }
     userModel.remove(id);

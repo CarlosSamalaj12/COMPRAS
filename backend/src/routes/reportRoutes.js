@@ -8,7 +8,7 @@ import { validate } from '../middlewares/validate.js';
 
 const router = Router();
 
-router.use(authenticate, authorize(ROLES.COMPRAS, ROLES.ADMIN));
+router.use(authenticate, authorize(ROLES.COMPRAS, ROLES.ADMIN, ROLES.AUTORIZADOR));
 
 router.get('/summary', validate({ query: reportQuerySchema }), reportController.summary);
 router.get('/departments', validate({ query: reportQuerySchema }), reportController.departments);

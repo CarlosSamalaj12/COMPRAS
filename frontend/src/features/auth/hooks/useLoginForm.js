@@ -29,7 +29,7 @@ export function useLoginForm() {
 
     try {
       await login(values.email.trim(), values.password);
-      navigate('/requests', { replace: true });
+      navigate('/', { replace: true });
     } catch {
       // El mensaje se muestra desde el store (serverError).
     }

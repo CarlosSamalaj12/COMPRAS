@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   BarChart2,
+  CalendarClock,
   CircleUserRound,
   ClipboardCheck,
   ClipboardList,
@@ -14,29 +15,34 @@ import {
 import { Spinner } from '../components/Spinner.jsx';
 import { BiometricPromptBanner } from '../features/auth/components/BiometricPromptBanner.jsx';
 import { InstallBanner } from '../features/notifications/components/InstallBanner.jsx';
-import { SocketProvider, useSocketStatus } from '../hooks/useSocket.jsx';
+import { useTodaySummary } from '../features/requests/hooks/useTodaySummary.js';
+import { SocketProvider, useRealtime, useSocketStatus } from '../hooks/useSocket.jsx';
 import { useAuthStore } from '../store/authStore.js';
 import { toast } from '../store/toastStore.js';
-import { ROLES } from '../utils/constants.js';
+import { APPROVAL_STATUS, isPurchasingRole, ROLES, SOCKET_EVENTS } from '../utils/constants.js';
 import { initials } from '../utils/format.js';
 
+const STAFF_ROLES = [ROLES.COMPRAS, ROLES.ADMIN, ROLES.AUTORIZADOR];
+const ADMIN_ROLES = [ROLES.ADMIN, ROLES.AUTORIZADOR];
+
 const NAV_ITEMS = [
+  { to: '/today', label: 'Hoy', short: 'Hoy', icon: CalendarClock, roles: STAFF_ROLES },
   { to: '/requests', label: 'Solicitudes', short: 'Solicitudes', icon: ClipboardList, roles: null },
   {
     to: '/daily-shopping',
     label: 'Compras del día',
     short: 'Del día',
     icon: ShoppingBag,
-    roles: [ROLES.COMPRAS, ROLES.ADMIN]
+    roles: STAFF_ROLES
   },
-  { to: '/reports', label: 'Reportes', short: 'Reportes', icon: BarChart2, roles: [ROLES.COMPRAS, ROLES.ADMIN] },
-  { to: '/admin', label: 'Administración', short: 'Admin', icon: Settings2, roles: [ROLES.ADMIN] },
+  { to: '/reports', label: 'Reportes', short: 'Reportes', icon: BarChart2, roles: STAFF_ROLES },
+  { to: '/admin', label: 'Administración', short: 'Admin', icon: Settings2, roles: ADMIN_ROLES },
   { to: '/profile', label: 'Mi perfil', short: 'Perfil', icon: CircleUserRound, roles: null }
 ];
 
-function Brand() {
+function Brand({ homePath = '/requests' }) {
   return (
-    <Link to="/requests" className="brand" aria-label="Compras, ir a solicitudes">
+    <Link to={homePath} className="brand" aria-label="Compras, ir al inicio">
       <span className="brand-mark">
         <ClipboardCheck size={20} />
       </span>
@@ -67,7 +73,54 @@ function LayoutChrome() {
   const logout = useAuthStore((state) => state.logout);
   const status = useSocketStatus();
 
+  const canManage = isPurchasingRole(user?.role);
+  const homePath = canManage ? '/today' : '/requests';
+  const todayResource = useTodaySummary(Boolean(user && canManage));
+  const urgentCount = todayResource.data?.counts?.urgentTotal ?? 0;
+
+  useRealtime([SOCKET_EVENTS.APPROVAL_REQUESTED], (payload) => {
+    const req = payload?.request;
+    if (!req || req.approvalRequestedById === user?.id) return;
+    todayResource.refresh();
+    toast.info(
+      `Solicitud #${req.id} (${req.areaName}) requiere autorización${payload?.note ? ` · ${payload.note}` : ''}`,
+      {
+        duration: 7000,
+        action: {
+          label: 'Revisar',
+          onClick: () => navigate('/today')
+        }
+      }
+    );
+  });
+
+  useRealtime([SOCKET_EVENTS.APPROVAL_DECIDED], (payload) => {
+    const req = payload?.request;
+    if (!req || req.approvalDecidedById === user?.id) return;
+    todayResource.refresh();
+    if (payload?.decision === APPROVAL_STATUS.APPROVED) {
+      toast.success(
+        `Se autorizó la compra del pedido #${req.id} (${req.areaName}) por ${payload?.decidedByName || 'Autorizador'}.`,
+        {
+          duration: 7000,
+          action: {
+            label: 'Ver',
+            onClick: () => navigate('/requests')
+          }
+        }
+      );
+    } else {
+      toast.error(
+        `Pedido #${req.id} (${req.areaName}) no autorizado por ${payload?.decidedByName || 'Autorizador'}${payload?.note ? ` · ${payload.note}` : ''}.`,
+        { duration: 7000 }
+      );
+    }
+  });
+
   const visibleItems = NAV_ITEMS.filter((item) => !item.roles || item.roles.includes(user.role));
+  // En barra inferior móvil mantenemos máximo 5 íconos (Admin accede a Perfil desde el avatar superior).
+  const bottomItems =
+    visibleItems.length > 5 ? visibleItems.filter((item) => item.to !== '/profile') : visibleItems;
 
   const handleLogout = useCallback(() => {
     logout();
@@ -81,7 +134,7 @@ function LayoutChrome() {
     <div className="app-shell">
       <aside className="sidebar" aria-label="Navegación principal">
         <div className="sidebar-top">
-          <Brand />
+          <Brand homePath={homePath} />
           <p className="sidebar-tagline">Solicitudes internas</p>
         </div>
 
@@ -95,6 +148,9 @@ function LayoutChrome() {
             >
               <Icon size={19} aria-hidden="true" />
               <span>{label}</span>
+              {to === '/today' && urgentCount > 0 ? (
+                <span className="nav-urgent-badge">{urgentCount > 99 ? '99+' : urgentCount}</span>
+              ) : null}
             </NavLink>
           ))}
         </nav>
@@ -126,7 +182,7 @@ function LayoutChrome() {
 
       <div className="app-body">
         <header className="topbar">
-          <Brand />
+          <Brand homePath={homePath} />
           <div className="topbar-right">
             <span
               className={`topbar-connection ${status === 'connected' ? 'is-online' : 'is-offline'}`}
@@ -151,7 +207,7 @@ function LayoutChrome() {
       </div>
 
       <nav className="bottom-nav" aria-label="Navegación inferior">
-        {visibleItems.map(({ to, short, icon: Icon }) => (
+        {bottomItems.map(({ to, short, icon: Icon }) => (
           <NavLink
             key={to}
             to={to}
@@ -161,6 +217,9 @@ function LayoutChrome() {
               <>
                 <span className="bottom-nav-icon" aria-hidden="true">
                   <Icon size={20} strokeWidth={isActive ? 2.3 : 1.85} />
+                  {to === '/today' && urgentCount > 0 ? (
+                    <span className="bottom-nav-badge">{urgentCount > 99 ? '99+' : urgentCount}</span>
+                  ) : null}
                 </span>
                 <span>{short}</span>
               </>

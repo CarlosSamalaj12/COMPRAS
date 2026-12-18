@@ -5,7 +5,7 @@ import { Field } from '../../../components/Field.jsx';
 import { Input } from '../../../components/Input.jsx';
 import { Modal } from '../../../components/Modal.jsx';
 import { Select } from '../../../components/Select.jsx';
-import { ROLE_OPTIONS, ROLES } from '../../../utils/constants.js';
+import { isAdminRole, ROLE_OPTIONS, ROLES } from '../../../utils/constants.js';
 import { usersApi } from '../services/adminService.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -76,7 +76,7 @@ export function UserFormModal({ open, user, areas, currentUser, onClose, onSaved
     if (!EMAIL_REGEX.test(form.email.trim())) next.email = 'Ingresa un correo válido.';
     if (!isEdit && form.password.length < 8) next.password = 'Usa al menos 8 caracteres.';
     if (isEdit && form.password && form.password.length < 8) next.password = 'Usa al menos 8 caracteres.';
-    if (form.role !== ROLES.ADMIN && !form.areaId) next.areaId = 'Asigna un área de uso.';
+    if (!isAdminRole(form.role) && !form.areaId) next.areaId = 'Asigna un área de uso.';
     if (form.role === ROLES.COMPRAS) {
       const selected = areas.find((area) => String(area.id) === form.areaId);
       if (selected && !selected.isPurchasing) next.areaId = 'Compras debe pertenecer a un área marcada como destino de pedidos.';
@@ -116,8 +116,8 @@ export function UserFormModal({ open, user, areas, currentUser, onClose, onSaved
   const areaHint =
     form.role === ROLES.COMPRAS
       ? 'Solo se muestran áreas marcadas como destino de pedidos.'
-      : form.role === ROLES.ADMIN
-        ? 'Opcional para administradores.'
+      : isAdminRole(form.role)
+        ? 'Opcional para administradores y autorizadores.'
         : 'El usuario verá las solicitudes de esta área.';
 
   return (
@@ -200,7 +200,7 @@ export function UserFormModal({ open, user, areas, currentUser, onClose, onSaved
           <Field
             label="Área de uso"
             htmlFor="user-area"
-            required={form.role !== ROLES.ADMIN}
+            required={!isAdminRole(form.role)}
             error={errors.areaId}
             hint={areaHint}
           >
@@ -208,7 +208,7 @@ export function UserFormModal({ open, user, areas, currentUser, onClose, onSaved
               id="user-area"
               value={form.areaId}
               onChange={(event) => setField('areaId', event.target.value)}
-              placeholder={form.role === ROLES.ADMIN ? 'Sin área (opcional)' : 'Selecciona un área'}
+              placeholder={isAdminRole(form.role) ? 'Sin área (opcional)' : 'Selecciona un área'}
               disabled={saving}
               invalid={Boolean(errors.areaId)}
             >

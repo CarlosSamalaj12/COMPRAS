@@ -57,7 +57,7 @@ export function initSocket(httpServer) {
     socket.join(ROOMS.user(id));
     socket.join(`role:${role}`);
     if (areaId != null) socket.join(ROOMS.area(areaId));
-    if (role === 'compras' || role === 'admin') socket.join(ROOMS.purchasing);
+    if (role === 'compras' || role === 'admin' || role === 'autorizador') socket.join(ROOMS.purchasing);
 
     socket.emit('socket:ready', { userId: id, connectedAt: new Date().toISOString() });
   });
@@ -83,9 +83,42 @@ export function emitRequestUpdated(request, previousStatus = null) {
   });
 }
 
+export function emitApprovalRequested(request, recipientIds = []) {
+  if (!io || !request) return;
+  const rooms =
+    recipientIds.length > 0
+      ? recipientIds.map((id) => ROOMS.user(id))
+      : ['role:autorizador', 'role:admin'];
+  emitToRooms(rooms, SOCKET_EVENTS.APPROVAL_REQUESTED, {
+    request,
+    requestedByName: request.approvalRequestedByName,
+    note: request.approvalRequestNote,
+    at: new Date().toISOString()
+  });
+}
+
+export function emitApprovalDecided(request, decision, recipientIds = []) {
+  if (!io || !request) return;
+  const rooms =
+    recipientIds.length > 0
+      ? recipientIds.map((id) => ROOMS.user(id))
+      : [ROOMS.purchasing];
+  emitToRooms(rooms, SOCKET_EVENTS.APPROVAL_DECIDED, {
+    request,
+    decision,
+    decidedByName: request.approvalDecidedByName,
+    note: request.approvalDecisionNote,
+    at: new Date().toISOString()
+  });
+}
+
 export function emitArchiveConfigUpdated(config) {
   if (!io) return;
   io.emit(SOCKET_EVENTS.ARCHIVE_CONFIG_UPDATED, config);
+}
+
+export function emitReminderConfigUpdated(config) {
+  emitToRooms([ROOMS.purchasing], SOCKET_EVENTS.REMINDER_CONFIG_UPDATED, config);
 }
 
 export function emitReportUpdated() {
@@ -117,19 +150,29 @@ async function syncUserSocketRooms(user) {
     }
     sock.join(`role:${user.role}`);
     if (user.areaId != null) sock.join(ROOMS.area(user.areaId));
-    if (user.role === 'compras' || user.role === 'admin') sock.join(ROOMS.purchasing);
+    if (user.role === 'compras' || user.role === 'admin' || user.role === 'autorizador') {
+      sock.join(ROOMS.purchasing);
+    }
   }
 }
 
 export function emitUserUpdated(user) {
   if (!io || !user) return;
-  emitToRooms([ROOMS.user(user.id), 'role:admin', ROOMS.purchasing], SOCKET_EVENTS.USER_UPDATED, user);
+  emitToRooms(
+    [ROOMS.user(user.id), 'role:admin', 'role:autorizador', ROOMS.purchasing],
+    SOCKET_EVENTS.USER_UPDATED,
+    user
+  );
   void syncUserSocketRooms(user).catch((err) => console.error('[socket] syncUserSocketRooms:', err));
 }
 
 export function emitUserDeleted(userId) {
   if (!io || userId == null) return;
-  emitToRooms([ROOMS.user(userId), 'role:admin', ROOMS.purchasing], SOCKET_EVENTS.USER_DELETED, { id: userId });
+  emitToRooms(
+    [ROOMS.user(userId), 'role:admin', 'role:autorizador', ROOMS.purchasing],
+    SOCKET_EVENTS.USER_DELETED,
+    { id: userId }
+  );
   void io
     .in(ROOMS.user(userId))
     .fetchSockets()

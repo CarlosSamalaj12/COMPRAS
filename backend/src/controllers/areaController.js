@@ -5,7 +5,9 @@ import { sendSuccess } from '../utils/http.js';
 
 export const areaController = {
   list: asyncHandler(async (req, res) => {
-    const includeInactive = req.user.role === ROLES.ADMIN && req.query.includeInactive === 'true';
+    const includeInactive =
+      (req.user.role === ROLES.ADMIN || req.user.role === ROLES.AUTORIZADOR) &&
+      req.query.includeInactive === 'true';
     return sendSuccess(res, { items: areaService.list({ includeInactive }) });
   }),
 

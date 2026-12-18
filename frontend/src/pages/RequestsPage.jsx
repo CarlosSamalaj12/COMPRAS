@@ -3,21 +3,27 @@ import { useSearchParams } from 'react-router-dom';
 import {
   Archive,
   Building2,
+  CalendarClock,
   CheckCircle2,
   ChevronDown,
   Inbox,
   Info,
+  Layers,
   Plus,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   X
 } from 'lucide-react';
 import { Button } from '../components/Button.jsx';
 import { Pagination } from '../components/Pagination.jsx';
 import { EmptyState, ErrorState, LoadingBlock } from '../components/StateViews.jsx';
+import { ApprovalDecisionSheet } from '../features/requests/components/ApprovalDecisionSheet.jsx';
 import { ArchiveRulesSheet } from '../features/requests/components/ArchiveRulesSheet.jsx';
 import { NewRequestModal } from '../features/requests/components/NewRequestModal.jsx';
 import { PartialDeliverySheet } from '../features/requests/components/PartialDeliverySheet.jsx';
+import { RequestApprovalSheet } from '../features/requests/components/RequestApprovalSheet.jsx';
 import { RequestCard } from '../features/requests/components/RequestCard.jsx';
 import { RequestDetailsSheet } from '../features/requests/components/RequestDetailsSheet.jsx';
 import { StatusFilterBar } from '../features/requests/components/StatusFilterBar.jsx';
@@ -30,14 +36,18 @@ import { catalogApi } from '../services/catalogService.js';
 import { useAuthStore } from '../store/authStore.js';
 import { toast } from '../store/toastStore.js';
 import {
+  APPROVAL_STATUS,
   DEFAULT_ARCHIVED_STATUSES,
+  isAdminRole,
+  isApproverRole,
+  isPurchasingRole,
   REQUEST_STATUS,
-  ROLES,
   SOCKET_EVENTS,
   STATUS_LIST,
   STATUS_META
 } from '../utils/constants.js';
 import { pluralize } from '../utils/format.js';
+import { getDueUrgency } from '../utils/workflow.js';
 
 const VALID_STATUS_SET = new Set(STATUS_LIST.map((item) => item.value));
 
@@ -81,10 +91,13 @@ function formatArchiveSummary(archivedStatuses) {
 export function RequestsPage() {
   const user = useAuthStore((state) => state.user);
   const [searchParams, setSearchParams] = useSearchParams();
-  const canManage = user.role === ROLES.COMPRAS || user.role === ROLES.ADMIN;
-  const canCreate = user.role === ROLES.ADMIN || Boolean(user.areaId);
+  const canManage = isPurchasingRole(user.role);
+  const canApprove = isApproverRole(user.role);
+  const canCreate = isAdminRole(user.role) || Boolean(user.areaId);
 
   const [activeTab, setActiveTab] = useState('active');
+  const [groupMode, setGroupMode] = useState('status');
+  const [approvalFilter, setApprovalFilter] = useState('');
   const [modalOpen, setModalOpen] = useState(
     () => searchParams.get('new') === '1' || searchParams.get('nuevo') === '1'
   );
@@ -98,6 +111,9 @@ export function RequestsPage() {
   const [pickerRequest, setPickerRequest] = useState(null);
   const [partialRequest, setPartialRequest] = useState(null);
   const [detailRequest, setDetailRequest] = useState(null);
+  const [approvalRequestTarget, setApprovalRequestTarget] = useState(null);
+  const [rejectTarget, setRejectTarget] = useState(null);
+  const [approvalBusyId, setApprovalBusyId] = useState(null);
   const [localOverride, setLocalOverride] = useState(() =>
     canManage ? null : readLocalOverride(user.id)
   );
@@ -142,6 +158,7 @@ export function RequestsPage() {
   const { status, data, error, reload, refresh, updatingId, changeStatus, saveDelivery } = useRequests({
     view: activeTab,
     status: statusFilter,
+    approvalStatus: canManage ? approvalFilter : '',
     areaId: canManage ? areaFilter : '',
     page,
     search,
@@ -205,12 +222,78 @@ export function RequestsPage() {
     if (nextTab === activeTab) return;
     setActiveTab(nextTab);
     setStatusFilter('');
+    setApprovalFilter('');
     setPage(1);
   };
 
   const handleStatusFilter = (value) => {
     setStatusFilter(value);
+    setApprovalFilter('');
     setPage(1);
+  };
+
+  const handleApprovalFilter = (value) => {
+    const next = approvalFilter === value ? '' : value;
+    setApprovalFilter(next);
+    if (next) setStatusFilter('');
+    setPage(1);
+  };
+
+  const handleApproveQuick = async (request) => {
+    if (!request || approvalBusyId) return;
+    setApprovalBusyId(request.id);
+    try {
+      const res = await requestsApi.decideApproval(request.id, {
+        decision: APPROVAL_STATUS.APPROVED,
+        note: ''
+      });
+      if (detailRequest?.id === request.id) setDetailRequest(res.request);
+      refresh();
+      toast.success(
+        res.autoMovedToQuote
+          ? `Pedido #${request.id} autorizado · pasó a En cotización y se avisó a Compras.`
+          : `Pedido #${request.id} autorizado · se avisó a Compras.`
+      );
+    } catch (err) {
+      toast.error(err?.message || 'No se pudo autorizar el pedido.');
+    } finally {
+      setApprovalBusyId(null);
+    }
+  };
+
+  const handleConfirmDecision = async (request, { decision, note }) => {
+    if (!request || approvalBusyId) return;
+    setApprovalBusyId(request.id);
+    try {
+      const res = await requestsApi.decideApproval(request.id, { decision, note });
+      setRejectTarget(null);
+      if (detailRequest?.id === request.id) setDetailRequest(res.request);
+      refresh();
+      if (decision === APPROVAL_STATUS.APPROVED) {
+        toast.success(`Pedido #${request.id} autorizado · se avisó a Compras.`);
+      } else {
+        toast.info(`Pedido #${request.id} marcado como No Autorizado.`);
+      }
+    } catch (err) {
+      toast.error(err?.message || 'No se pudo registrar la decisión.');
+    } finally {
+      setApprovalBusyId(null);
+    }
+  };
+
+  const handleCancelApproval = async (request) => {
+    if (!request || approvalBusyId) return;
+    setApprovalBusyId(request.id);
+    try {
+      const updated = await requestsApi.cancelApproval(request.id);
+      if (detailRequest?.id === request.id) setDetailRequest(updated);
+      refresh();
+      toast.info(`Solicitud de autorización retirada para pedido #${request.id}.`);
+    } catch (err) {
+      toast.error(err?.message || 'No se pudo cancelar la solicitud de autorización.');
+    } finally {
+      setApprovalBusyId(null);
+    }
   };
 
   const handleAreaFilter = (value) => {
@@ -268,6 +351,17 @@ export function RequestsPage() {
       }
     } else if (result?.error) {
       toast.error(result.error.message || 'No se pudo cambiar el estado.');
+    }
+  };
+
+  const handleAdvanceStep = (request, nextAction) => {
+    if (!nextAction) return;
+    if (nextAction.openPartial) {
+      setPartialRequest(request);
+      return;
+    }
+    if (nextAction.nextStatus) {
+      void handleChangeStatus(request, nextAction.nextStatus);
     }
   };
 
@@ -375,6 +469,24 @@ export function RequestsPage() {
   const items = data?.items || [];
   const pagination = data?.pagination;
   const archiveRuleCount = effectiveArchivedStatuses.length;
+
+  const urgencyGroups = useMemo(() => {
+    if (activeTab !== 'active' || groupMode !== 'urgency') return [];
+    const buckets = [
+      { key: 'overdue', title: 'Atrasadas', tone: 'overdue', items: [] },
+      { key: 'today', title: 'Para hoy', tone: 'today', items: [] },
+      { key: 'upcoming', title: 'Próximos días', tone: 'upcoming', items: [] },
+      { key: 'other', title: 'Otros', tone: 'other', items: [] }
+    ];
+    for (const item of items) {
+      const urgency = getDueUrgency(item.requestDate, item.status);
+      if (urgency.kind === 'overdue') buckets[0].items.push(item);
+      else if (urgency.kind === 'today') buckets[1].items.push(item);
+      else if (urgency.kind === 'tomorrow' || urgency.kind === 'upcoming') buckets[2].items.push(item);
+      else buckets[3].items.push(item);
+    }
+    return buckets.filter((bucket) => bucket.items.length > 0);
+  }, [activeTab, groupMode, items]);
 
   return (
     <>
@@ -494,20 +606,72 @@ export function RequestsPage() {
           ) : null}
         </div>
 
-        <StatusFilterBar
-          value={statusFilter}
-          onChange={handleStatusFilter}
-          counts={counts}
-          statuses={tabStatuses}
-          allLabel={activeTab === 'active' ? 'Todas' : 'Todas archivadas'}
-        />
+        {activeTab === 'active' ? (
+          <div className="req-controls-row">
+            <div className="req-group-mode" role="group" aria-label="Cómo ordenar la vista">
+              <button
+                type="button"
+                className={`req-group-mode-btn ${groupMode === 'status' ? 'is-active' : ''}`}
+                onClick={() => setGroupMode('status')}
+              >
+                <Layers size={14} aria-hidden="true" />
+                <span>Por estado</span>
+              </button>
+              <button
+                type="button"
+                className={`req-group-mode-btn ${groupMode === 'urgency' ? 'is-active' : ''}`}
+                onClick={() => {
+                  setGroupMode('urgency');
+                  if (statusFilter) {
+                    setStatusFilter('');
+                    setPage(1);
+                  }
+                }}
+              >
+                <CalendarClock size={14} aria-hidden="true" />
+                <span>Por urgencia</span>
+              </button>
+            </div>
+
+            {canManage ? (
+              <div className="req-approval-pills" role="group" aria-label="Filtrar por autorización">
+                <button
+                  type="button"
+                  className={`req-approval-pill is-pending ${approvalFilter === APPROVAL_STATUS.PENDING ? 'is-active' : ''}`}
+                  onClick={() => handleApprovalFilter(APPROVAL_STATUS.PENDING)}
+                >
+                  <ShieldAlert size={13} aria-hidden="true" />
+                  <span>Por autorizar</span>
+                </button>
+                <button
+                  type="button"
+                  className={`req-approval-pill is-approved ${approvalFilter === APPROVAL_STATUS.APPROVED ? 'is-active' : ''}`}
+                  onClick={() => handleApprovalFilter(APPROVAL_STATUS.APPROVED)}
+                >
+                  <ShieldCheck size={13} aria-hidden="true" />
+                  <span>Autorizadas</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {activeTab !== 'active' || groupMode === 'status' ? (
+          <StatusFilterBar
+            value={statusFilter}
+            onChange={handleStatusFilter}
+            counts={counts}
+            statuses={tabStatuses}
+            allLabel={activeTab === 'active' ? 'Todas' : 'Todas archivadas'}
+          />
+        ) : null}
 
         {status === 'loading' && !data ? <LoadingBlock label="Cargando solicitudes…" /> : null}
 
         {status === 'error' && !data ? <ErrorState error={error} onRetry={reload} /> : null}
 
         {data && items.length === 0 ? (
-          search || statusFilter || areaFilter ? (
+          search || statusFilter || areaFilter || approvalFilter ? (
             <EmptyState
               icon={Inbox}
               title="No hay solicitudes con ese filtro"
@@ -518,6 +682,7 @@ export function RequestsPage() {
                   size="sm"
                   onClick={() => {
                     handleStatusFilter('');
+                    setApprovalFilter('');
                     handleAreaFilter('');
                     setSearchInput('');
                   }}
@@ -572,21 +737,60 @@ export function RequestsPage() {
         ) : null}
 
         {items.length > 0 ? (
-          <div className="req-cards-grid">
-            {items.map((request) => (
-              <RequestCard
-                key={request.id}
-                request={request}
-                canManage={canManage}
-                busy={updatingId === request.id}
-                isArchived={archivedSet.has(request.status)}
-                showRequester={canManage}
-                onOpenStatusPicker={setPickerRequest}
-                onOpenDetails={setDetailRequest}
-                onOpenPartialDelivery={setPartialRequest}
-              />
-            ))}
-          </div>
+          activeTab === 'active' && groupMode === 'urgency' ? (
+            <div className="req-urgency-groups">
+              {urgencyGroups.map((group) => (
+                <section key={group.key} className="req-urgency-section">
+                  <h2 className={`req-urgency-heading is-${group.tone}`}>
+                    <span className="status-dot" aria-hidden="true" />
+                    <span>{group.title}</span>
+                    <span className="req-urgency-count">{group.items.length}</span>
+                  </h2>
+                  <div className="req-cards-grid">
+                    {group.items.map((request) => (
+                      <RequestCard
+                        key={request.id}
+                        request={request}
+                        canManage={canManage}
+                        canApprove={canApprove}
+                        busy={updatingId === request.id || approvalBusyId === request.id}
+                        isArchived={archivedSet.has(request.status)}
+                        showRequester={canManage}
+                        onOpenStatusPicker={setPickerRequest}
+                        onOpenDetails={setDetailRequest}
+                        onOpenPartialDelivery={setPartialRequest}
+                        onAdvanceStep={handleAdvanceStep}
+                        onOpenRequestApproval={setApprovalRequestTarget}
+                        onApproveQuick={handleApproveQuick}
+                        onRejectOpen={setRejectTarget}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </div>
+          ) : (
+            <div className="req-cards-grid">
+              {items.map((request) => (
+                <RequestCard
+                  key={request.id}
+                  request={request}
+                  canManage={canManage}
+                  canApprove={canApprove}
+                  busy={updatingId === request.id || approvalBusyId === request.id}
+                  isArchived={archivedSet.has(request.status)}
+                  showRequester={canManage}
+                  onOpenStatusPicker={setPickerRequest}
+                  onOpenDetails={setDetailRequest}
+                  onOpenPartialDelivery={setPartialRequest}
+                  onAdvanceStep={handleAdvanceStep}
+                  onOpenRequestApproval={setApprovalRequestTarget}
+                  onApproveQuick={handleApproveQuick}
+                  onRejectOpen={setRejectTarget}
+                />
+              ))}
+            </div>
+          )
         ) : null}
 
         {pagination ? (
@@ -657,9 +861,41 @@ export function RequestsPage() {
       <RequestDetailsSheet
         request={detailRequest}
         canManage={canManage}
+        canApprove={canApprove}
         onClose={() => setDetailRequest(null)}
         onOpenStatusPicker={(target) => setPickerRequest(target)}
         onOpenPartialDelivery={(target) => setPartialRequest(target)}
+        onOpenRequestApproval={(target) => {
+          setDetailRequest(null);
+          setApprovalRequestTarget(target);
+        }}
+        onApproveQuick={handleApproveQuick}
+        onRejectOpen={(target) => {
+          setDetailRequest(null);
+          setRejectTarget(target);
+        }}
+        onCancelApproval={handleCancelApproval}
+        onUpdated={(updated) => {
+          setDetailRequest(updated);
+          refresh();
+        }}
+      />
+
+      <RequestApprovalSheet
+        request={approvalRequestTarget}
+        onClose={() => setApprovalRequestTarget(null)}
+        onSubmitted={(updated) => {
+          if (detailRequest?.id === updated.id) setDetailRequest(updated);
+          refresh();
+        }}
+      />
+
+      <ApprovalDecisionSheet
+        request={rejectTarget}
+        mode={APPROVAL_STATUS.REJECTED}
+        busy={Boolean(rejectTarget && approvalBusyId === rejectTarget.id)}
+        onConfirm={handleConfirmDecision}
+        onClose={() => setRejectTarget(null)}
       />
     </>
   );

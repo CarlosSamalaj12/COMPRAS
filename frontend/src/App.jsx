@@ -8,9 +8,15 @@ import { LoginPage } from './pages/LoginPage.jsx';
 import { ProfilePage } from './pages/ProfilePage.jsx';
 import { ReportsPage } from './pages/ReportsPage.jsx';
 import { RequestsPage } from './pages/RequestsPage.jsx';
+import { TodayPage } from './pages/TodayPage.jsx';
 import { ProtectedRoute, RoleRoute } from './routes/ProtectedRoute.jsx';
 import { useAuthStore } from './store/authStore.js';
-import { ROLES } from './utils/constants.js';
+import { isPurchasingRole, ROLES } from './utils/constants.js';
+
+function HomeRedirect() {
+  const role = useAuthStore((state) => state.user?.role);
+  return <Navigate to={isPurchasingRole(role) ? '/today' : '/requests'} replace />;
+}
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -40,12 +46,20 @@ export default function App() {
             </ProtectedRoute>
           }
         >
-          <Route index element={<Navigate to="/requests" replace />} />
+          <Route index element={<HomeRedirect />} />
+          <Route
+            path="/today"
+            element={
+              <RoleRoute roles={[ROLES.COMPRAS, ROLES.ADMIN, ROLES.AUTORIZADOR]}>
+                <TodayPage />
+              </RoleRoute>
+            }
+          />
           <Route path="/requests" element={<RequestsPage />} />
           <Route
             path="/daily-shopping"
             element={
-              <RoleRoute roles={[ROLES.COMPRAS, ROLES.ADMIN]}>
+              <RoleRoute roles={[ROLES.COMPRAS, ROLES.ADMIN, ROLES.AUTORIZADOR]}>
                 <DailyShoppingPage />
               </RoleRoute>
             }
@@ -53,7 +67,7 @@ export default function App() {
           <Route
             path="/reports"
             element={
-              <RoleRoute roles={[ROLES.COMPRAS, ROLES.ADMIN]}>
+              <RoleRoute roles={[ROLES.COMPRAS, ROLES.ADMIN, ROLES.AUTORIZADOR]}>
                 <ReportsPage />
               </RoleRoute>
             }
@@ -61,7 +75,7 @@ export default function App() {
           <Route
             path="/admin"
             element={
-              <RoleRoute roles={[ROLES.ADMIN]}>
+              <RoleRoute roles={[ROLES.ADMIN, ROLES.AUTORIZADOR]}>
                 <AdminPage />
               </RoleRoute>
             }

@@ -28,7 +28,7 @@ db.exec(`
     name TEXT NOT NULL,
     email TEXT NOT NULL UNIQUE COLLATE NOCASE,
     password_hash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('admin', 'compras', 'solicitante')),
+    role TEXT NOT NULL CHECK (role IN ('admin', 'autorizador', 'compras', 'solicitante')),
     area_id INTEGER REFERENCES areas(id) ON DELETE SET NULL,
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
@@ -166,7 +166,62 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_activity_actor ON activity_logs(actor_id);
 `);
 
+// Migración segura para permitir rol 'autorizador' en bases de datos existentes.
+const usersTableDef = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
+if (usersTableDef?.sql && !usersTableDef.sql.includes("'autorizador'")) {
+  db.exec('PRAGMA foreign_keys = OFF;');
+  db.exec('BEGIN;');
+  try {
+    db.exec(`
+      CREATE TABLE users_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('admin', 'autorizador', 'compras', 'solicitante')),
+        area_id INTEGER REFERENCES areas(id) ON DELETE SET NULL,
+        active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO users_new (id, name, email, password_hash, role, area_id, active, created_at, updated_at)
+      SELECT id, name, email, password_hash, role, area_id, active, created_at, updated_at FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_new RENAME TO users;
+    `);
+    db.exec('COMMIT;');
+  } catch (error) {
+    db.exec('ROLLBACK;');
+    throw error;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
+}
+
 // Migraciones ligeras para bases locales existentes.
+const requestColumns = new Set(
+  db.prepare('PRAGMA table_info(requests)').all().map((column) => column.name)
+);
+const requestApprovalMigrations = [
+  ['approval_status', "TEXT NOT NULL DEFAULT 'none'"],
+  ['approval_requested_by_id', 'INTEGER REFERENCES users(id) ON DELETE SET NULL'],
+  ['approval_requested_by_name', "TEXT NOT NULL DEFAULT ''"],
+  ['approval_requested_at', 'TEXT'],
+  ['approval_target_id', 'INTEGER REFERENCES users(id) ON DELETE SET NULL'],
+  ['approval_target_name', "TEXT NOT NULL DEFAULT ''"],
+  ['approval_request_note', "TEXT NOT NULL DEFAULT ''"],
+  ['approval_decided_by_id', 'INTEGER REFERENCES users(id) ON DELETE SET NULL'],
+  ['approval_decided_by_name', "TEXT NOT NULL DEFAULT ''"],
+  ['approval_decided_at', 'TEXT'],
+  ['approval_decision_note', "TEXT NOT NULL DEFAULT ''"]
+];
+for (const [column, definition] of requestApprovalMigrations) {
+  if (!requestColumns.has(column)) {
+    db.exec(`ALTER TABLE requests ADD COLUMN ${column} ${definition};`);
+  }
+}
+db.exec('CREATE INDEX IF NOT EXISTS idx_requests_approval ON requests(approval_status);');
+
 const dailyColumns = new Set(
   db.prepare('PRAGMA table_info(daily_shopping_items)').all().map((column) => column.name)
 );

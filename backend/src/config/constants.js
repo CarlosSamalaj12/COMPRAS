@@ -1,10 +1,25 @@
 export const ROLES = Object.freeze({
   ADMIN: 'admin',
+  AUTORIZADOR: 'autorizador',
   COMPRAS: 'compras',
   SOLICITANTE: 'solicitante'
 });
 
-export const ROLE_VALUES = Object.freeze([ROLES.ADMIN, ROLES.COMPRAS, ROLES.SOLICITANTE]);
+export const ROLE_VALUES = Object.freeze([
+  ROLES.ADMIN,
+  ROLES.AUTORIZADOR,
+  ROLES.COMPRAS,
+  ROLES.SOLICITANTE
+]);
+
+export const APPROVAL_STATUS = Object.freeze({
+  NONE: 'none',
+  PENDING: 'pending',
+  APPROVED: 'approved',
+  REJECTED: 'rejected'
+});
+
+export const APPROVAL_STATUS_VALUES = Object.freeze(Object.values(APPROVAL_STATUS));
 
 // Los valores son exactamente los que se muestran y guardan. No cambiar las tildes.
 export const REQUEST_STATUS = Object.freeze({
@@ -57,7 +72,10 @@ export const ACTIVITY_CATEGORY_VALUES = Object.freeze(Object.values(ACTIVITY_CAT
 export const SOCKET_EVENTS = Object.freeze({
   REQUEST_CREATED: 'request:created',
   REQUEST_UPDATED: 'request:updated',
+  APPROVAL_REQUESTED: 'request:approval-requested',
+  APPROVAL_DECIDED: 'request:approval-decided',
   ARCHIVE_CONFIG_UPDATED: 'requests:archive-config-updated',
+  REMINDER_CONFIG_UPDATED: 'requests:reminder-config-updated',
   REPORT_UPDATED: 'report:updated',
   DAILY_CHANGED: 'daily:changed',
   ACTIVITY_CREATED: 'activity:created',

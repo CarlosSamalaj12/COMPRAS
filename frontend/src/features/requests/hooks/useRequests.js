@@ -8,12 +8,15 @@ import { requestsApi } from '../services/requestsService.js';
 const REQUEST_EVENTS = [
   SOCKET_EVENTS.REQUEST_CREATED,
   SOCKET_EVENTS.REQUEST_UPDATED,
+  SOCKET_EVENTS.APPROVAL_REQUESTED,
+  SOCKET_EVENTS.APPROVAL_DECIDED,
   SOCKET_EVENTS.ARCHIVE_CONFIG_UPDATED
 ];
 
 export function useRequests({
   view = 'active',
   status = '',
+  approvalStatus = '',
   areaId = '',
   page = 1,
   search = '',
@@ -33,13 +36,14 @@ export function useRequests({
       requestsApi.list({
         view,
         status,
+        approvalStatus,
         areaId,
         page,
         limit: 12,
         search,
         ...(overrideKey ? { archiveStatuses: overrideKey } : {})
       }),
-    [view, status, areaId, page, search, overrideKey, userAreaId, userRole]
+    [view, status, approvalStatus, areaId, page, search, overrideKey, userAreaId, userRole]
   );
   const { refresh, setData } = resource;
 

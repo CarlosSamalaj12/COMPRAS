@@ -19,6 +19,17 @@ function toRequest(row) {
     supplierDetails: row.supplier_details,
     notes: row.notes,
     status: row.status,
+    approvalStatus: row.approval_status || 'none',
+    approvalRequestedById: row.approval_requested_by_id ?? null,
+    approvalRequestedByName: row.approval_requested_by_name || '',
+    approvalRequestedAt: row.approval_requested_at ?? null,
+    approvalTargetId: row.approval_target_id ?? null,
+    approvalTargetName: row.approval_target_name || '',
+    approvalRequestNote: row.approval_request_note || '',
+    approvalDecidedById: row.approval_decided_by_id ?? null,
+    approvalDecidedByName: row.approval_decided_by_name || '',
+    approvalDecidedAt: row.approval_decided_at ?? null,
+    approvalDecisionNote: row.approval_decision_note || '',
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -136,6 +147,10 @@ function buildWhere(filters = {}) {
     where.push(`status NOT IN (${filters.excludeStatuses.map(() => '?').join(', ')})`);
     params.push(...filters.excludeStatuses);
   }
+  if (filters.approvalStatus) {
+    where.push('approval_status = ?');
+    params.push(filters.approvalStatus);
+  }
   if (filters.from) {
     where.push('request_date >= ?');
     params.push(filters.from);
@@ -242,6 +257,42 @@ export const requestModel = {
     return this.findById(id);
   },
 
+  updateSupplier(id, { supplierContact, supplierDetails, notes, status = null }) {
+    const current = this.findById(id);
+    if (!current) return null;
+    const now = nowIso();
+    run(
+      `UPDATE requests
+       SET supplier_contact = ?, supplier_details = ?, notes = ?, status = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        supplierContact !== undefined ? supplierContact : current.supplierContact,
+        supplierDetails !== undefined ? supplierDetails : current.supplierDetails,
+        notes !== undefined ? notes : current.notes,
+        status || current.status,
+        now,
+        id
+      ]
+    );
+    return this.findById(id);
+  },
+
+  listActiveForSchedule({ excludeStatuses = [], limit = 120 } = {}) {
+    const where = [];
+    const params = [];
+    if (excludeStatuses.length > 0) {
+      where.push(`status NOT IN (${excludeStatuses.map(() => '?').join(', ')})`);
+      params.push(...excludeStatuses);
+    }
+    const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    return hydrate(
+      all(
+        `SELECT * FROM requests ${clause} ORDER BY request_date ASC, created_at ASC, id ASC LIMIT ?`,
+        [...params, limit]
+      )
+    );
+  },
+
   updateDeliveredItems(requestId, deliveredItemIds, { userId = null, userName = '', status = null } = {}) {
     const now = nowIso();
     const deliveredSet = new Set(deliveredItemIds.map(Number));
@@ -311,6 +362,47 @@ export const requestModel = {
     const { clause, params } = buildWhere(filters);
     const rows = all(`SELECT status, COUNT(*) AS total FROM requests ${clause} GROUP BY status`, params);
     return Object.fromEntries(rows.map((row) => [row.status, Number(row.total)]));
+  },
+
+  listPendingApprovals(limit = 50) {
+    const rows = all(
+      `SELECT * FROM requests
+       WHERE approval_status = 'pending'
+         AND status NOT IN ('Entregado a Depto.', 'Se Cancelo el pedido', 'No Autorizado')
+       ORDER BY approval_requested_at ASC, id ASC
+       LIMIT ?`,
+      [limit]
+    );
+    return hydrate(rows);
+  },
+
+  updateApproval(id, fields) {
+    const now = nowIso();
+    const sets = ['updated_at = ?'];
+    const params = [now];
+    const map = {
+      approvalStatus: 'approval_status',
+      approvalRequestedById: 'approval_requested_by_id',
+      approvalRequestedByName: 'approval_requested_by_name',
+      approvalRequestedAt: 'approval_requested_at',
+      approvalTargetId: 'approval_target_id',
+      approvalTargetName: 'approval_target_name',
+      approvalRequestNote: 'approval_request_note',
+      approvalDecidedById: 'approval_decided_by_id',
+      approvalDecidedByName: 'approval_decided_by_name',
+      approvalDecidedAt: 'approval_decided_at',
+      approvalDecisionNote: 'approval_decision_note',
+      status: 'status'
+    };
+    for (const [key, column] of Object.entries(map)) {
+      if (fields[key] !== undefined) {
+        sets.push(`${column} = ?`);
+        params.push(fields[key]);
+      }
+    }
+    params.push(id);
+    run(`UPDATE requests SET ${sets.join(', ')} WHERE id = ?`, params);
+    return this.findById(id);
   },
 
   aggregate(filters = {}) {

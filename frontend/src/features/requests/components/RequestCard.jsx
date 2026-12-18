@@ -1,17 +1,27 @@
 import {
   Archive,
+  ArrowRight,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Circle,
   ImageOff,
   Loader2,
+  Lock,
+  MoreHorizontal,
   PackageCheck,
   RotateCcw,
+  ShieldCheck,
+  ShieldPlus,
+  ShieldX,
   StickyNote
 } from 'lucide-react';
-import { REQUEST_STATUS, STATUS_META } from '../../../utils/constants.js';
+import { APPROVAL_STATUS, REQUEST_STATUS, STATUS_META } from '../../../utils/constants.js';
 import { formatDate, formatDateTime, resolveAssetUrl, truncate } from '../../../utils/format.js';
+import { getDueUrgency, getNextStepAction, isTerminalStatus } from '../../../utils/workflow.js';
+import { ApprovalBanner } from './ApprovalBanner.jsx';
+import { MiniTimeline } from './MiniTimeline.jsx';
 
 const MAX_VISIBLE_ITEMS = 3;
 const MAX_VISIBLE_PHOTOS = 2;
@@ -19,12 +29,17 @@ const MAX_VISIBLE_PHOTOS = 2;
 export function RequestCard({
   request,
   canManage = false,
+  canApprove = false,
   busy = false,
   isArchived = false,
   showRequester = false,
   onOpenStatusPicker,
   onOpenDetails,
-  onOpenPartialDelivery
+  onOpenPartialDelivery,
+  onAdvanceStep,
+  onOpenRequestApproval,
+  onApproveQuick,
+  onRejectOpen
 }) {
   const items =
     request.items?.length > 0
@@ -54,6 +69,25 @@ export function RequestCard({
 
   const meta = STATUS_META[request.status] || { tone: 'neutral', short: request.status };
   const hasNotesOrSupplier = Boolean(request.supplierContact || request.supplierDetails || request.notes);
+  const terminal = isTerminalStatus(request.status);
+  const urgency = getDueUrgency(request.requestDate, request.status);
+  const approvalState = request.approvalStatus || APPROVAL_STATUS.NONE;
+  const isPendingApproval = approvalState === APPROVAL_STATUS.PENDING;
+  const nextAction = canManage && !isArchived && !terminal ? getNextStepAction(request) : null;
+  const nextBlockedByApproval = Boolean(
+    isPendingApproval &&
+      nextAction &&
+      (nextAction.openPartial || nextAction.nextStatus !== REQUEST_STATUS.EN_COTIZACION)
+  );
+  const canRequestApproval = Boolean(
+    canManage &&
+      !isArchived &&
+      !terminal &&
+      !isPendingApproval &&
+      approvalState !== APPROVAL_STATUS.APPROVED &&
+      onOpenRequestApproval
+  );
+  const showMiniTimeline = !isArchived && !terminal;
 
   return (
     <article
@@ -70,8 +104,15 @@ export function RequestCard({
               <span className="req-card-area">{request.areaName}</span>
             </h3>
             <p className="req-card-date">
-              {formatDate(request.requestDate, { withYear: false })}
-              {request.createdAt ? ` · ${formatDateTime(request.createdAt).split(',').pop()?.trim() || ''}` : ''}
+              <span>
+                {formatDate(request.requestDate, { withYear: false })}
+                {request.createdAt ? ` · ${formatDateTime(request.createdAt).split(',').pop()?.trim() || ''}` : ''}
+              </span>
+              {!isArchived && !terminal && (urgency.kind === 'overdue' || urgency.kind === 'today' || urgency.kind === 'tomorrow') ? (
+                <span className={`req-urgency-pill is-${urgency.kind}`}>
+                  {urgency.kind === 'overdue' ? urgency.label : urgency.label}
+                </span>
+              ) : null}
             </p>
           </div>
 
@@ -99,6 +140,8 @@ export function RequestCard({
             </span>
           )}
         </header>
+
+        <ApprovalBanner request={request} />
 
         {showDeliveryState ? (
           canManage ? (
@@ -157,7 +200,9 @@ export function RequestCard({
                     : undefined
                 }
               >
-                {showDeliveryState ? (
+                <ApprovalBanner request={request} />
+
+        {showDeliveryState ? (
                   item.delivered ? (
                     <CheckCircle2 size={15} className="req-item-check is-done" aria-label="Entregado" />
                   ) : (
@@ -205,6 +250,14 @@ export function RequestCard({
           )}
         </div>
 
+        {showMiniTimeline ? (
+          <MiniTimeline
+            status={request.status}
+            createdAt={request.createdAt}
+            updatedAt={request.updatedAt}
+          />
+        ) : null}
+
         <div className="req-card-meta">
           <div className="req-meta-people">
             {showRequester ? (
@@ -237,37 +290,134 @@ export function RequestCard({
           </div>
         </div>
 
-        <footer className="req-card-actions">
-          <button
-            type="button"
-            className="req-action-btn req-action-secondary"
-            onClick={() => onOpenDetails?.(request)}
-          >
-            {canManage ? 'Detalles' : 'Ver detalles e historial'}
-          </button>
-
-          {canManage ? (
-            <button
-              type="button"
-              className={`req-action-btn ${isArchived ? 'req-action-restore' : 'req-action-primary'}`}
-              onClick={() => onOpenStatusPicker?.(request)}
-              disabled={busy}
-            >
-              {busy ? (
-                <>
+        <footer className={`req-card-actions ${nextAction && onAdvanceStep ? 'has-guided' : ''}`.trim()}>
+          {isPendingApproval && canApprove && onApproveQuick && onRejectOpen ? (
+            <>
+              <button
+                type="button"
+                className="req-action-btn req-action-approve"
+                onClick={() => onApproveQuick(request)}
+                disabled={busy}
+              >
+                {busy ? (
                   <Loader2 size={15} className="spin" aria-hidden="true" />
-                  <span>Guardando…</span>
-                </>
-              ) : isArchived ? (
+                ) : (
+                  <ShieldCheck size={16} aria-hidden="true" />
+                )}
+                <span>Autorizar</span>
+              </button>
+              <button
+                type="button"
+                className="req-action-btn req-action-reject"
+                onClick={() => onRejectOpen(request)}
+                disabled={busy}
+              >
+                <ShieldX size={16} aria-hidden="true" />
+                <span>Rechazar</span>
+              </button>
+              <button
+                type="button"
+                className="req-action-more"
+                onClick={() => onOpenDetails?.(request)}
+                aria-label={`Ver detalles de solicitud ${request.id}`}
+                title="Ver detalles"
+              >
+                <MoreHorizontal size={18} aria-hidden="true" />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="req-action-btn req-action-secondary"
+                onClick={() => onOpenDetails?.(request)}
+              >
+                {canManage ? 'Detalles' : 'Ver detalles e historial'}
+              </button>
+
+              {canManage && nextAction && onAdvanceStep ? (
                 <>
-                  <RotateCcw size={15} aria-hidden="true" />
-                  <span>Cambiar estado</span>
+                  {nextBlockedByApproval ? (
+                    <button
+                      type="button"
+                      className="req-action-btn req-action-locked"
+                      disabled
+                      title="Bloqueada hasta recibir autorización"
+                    >
+                      <Lock size={14} aria-hidden="true" />
+                      <span>Esperando autorización</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="req-action-btn req-action-primary req-action-guided"
+                      onClick={() => onAdvanceStep(request, nextAction)}
+                      disabled={busy}
+                    >
+                      {busy ? (
+                        <>
+                          <Loader2 size={15} className="spin" aria-hidden="true" />
+                          <span>Guardando…</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>{nextAction.label}</span>
+                          {nextAction.completes ? (
+                            <Check size={15} aria-hidden="true" />
+                          ) : (
+                            <ArrowRight size={15} aria-hidden="true" />
+                          )}
+                        </>
+                      )}
+                    </button>
+                  )}
+                  {canRequestApproval ? (
+                    <button
+                      type="button"
+                      className="req-action-more is-approval"
+                      onClick={() => onOpenRequestApproval(request)}
+                      disabled={busy}
+                      aria-label={`Solicitar autorización para solicitud ${request.id}`}
+                      title="Solicitar autorización"
+                    >
+                      <ShieldPlus size={18} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="req-action-more"
+                    onClick={() => onOpenStatusPicker?.(request)}
+                    disabled={busy}
+                    aria-label={`Más estados para solicitud ${request.id}`}
+                    title="Elegir otro estado o excepción"
+                  >
+                    <MoreHorizontal size={18} aria-hidden="true" />
+                  </button>
                 </>
-              ) : (
-                <span>Cambiar estado</span>
-              )}
-            </button>
-          ) : null}
+              ) : canManage ? (
+                <button
+                  type="button"
+                  className={`req-action-btn ${isArchived ? 'req-action-restore' : 'req-action-primary'}`}
+                  onClick={() => onOpenStatusPicker?.(request)}
+                  disabled={busy}
+                >
+                  {busy ? (
+                    <>
+                      <Loader2 size={15} className="spin" aria-hidden="true" />
+                      <span>Guardando…</span>
+                    </>
+                  ) : isArchived ? (
+                    <>
+                      <RotateCcw size={15} aria-hidden="true" />
+                      <span>Cambiar estado</span>
+                    </>
+                  ) : (
+                    <span>Cambiar estado</span>
+                  )}
+                </button>
+              ) : null}
+            </>
+          )}
         </footer>
       </div>
     </article>

@@ -34,6 +34,16 @@ export const dailyShoppingModel = {
     ).map(toItem);
   },
 
+  listUpcoming(afterDate, limit = 20) {
+    return all(
+      `SELECT * FROM daily_shopping_items
+       WHERE shopping_date > ? AND completed = 0 AND cancelled = 0
+       ORDER BY shopping_date ASC, created_at ASC, id ASC
+       LIMIT ?`,
+      [afterDate, limit]
+    ).map(toItem);
+  },
+
   findById(id) {
     return toItem(get('SELECT * FROM daily_shopping_items WHERE id = ?', [id]));
   },

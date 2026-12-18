@@ -39,7 +39,7 @@ export function LoginForm() {
       const session = await passkeyApi.authenticate();
       loginWithSession(session);
       toast.success(`Bienvenido, ${session.user.name}.`);
-      navigate('/requests', { replace: true });
+      navigate('/', { replace: true });
     } catch (error) {
       setBiometricError(formatPasskeyError(error));
     } finally {

@@ -12,7 +12,7 @@ const FEATURES = [
 
 export function LoginPage() {
   const status = useAuthStore((state) => state.status);
-  if (status === 'authenticated') return <Navigate to="/requests" replace />;
+  if (status === 'authenticated') return <Navigate to="/" replace />;
 
   return (
     <div className="login-page">

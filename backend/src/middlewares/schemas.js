@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { ACTIVITY_CATEGORY_VALUES, REQUEST_STATUS_VALUES, ROLE_VALUES } from '../config/constants.js';
+import {
+  ACTIVITY_CATEGORY_VALUES,
+  APPROVAL_STATUS_VALUES,
+  REQUEST_STATUS_VALUES,
+  ROLE_VALUES
+} from '../config/constants.js';
 import { dateOnlySchema, idParamSchema, optionalText, roleSchema, requestStatusSchema } from '../utils/validation.js';
 
 const BOOLEAN_TRUE = new Set([true, 'true', '1', 1]);
@@ -151,6 +156,7 @@ export const requestListQuerySchema = z.object({
   page: z.preprocess((value) => (value === '' || value === undefined ? 1 : value), z.coerce.number().int().min(1).default(1)),
   limit: z.preprocess((value) => (value === '' || value === undefined ? 12 : value), z.coerce.number().int().min(1).max(50).default(12)),
   status: optionalStatus,
+  approvalStatus: z.preprocess(emptyToUndefined, z.enum(APPROVAL_STATUS_VALUES).optional()),
   view: z.preprocess(emptyToUndefined, z.enum(['all', 'active', 'archived']).optional()),
   archiveStatuses: optionalStatusList,
   areaId: optionalId,
@@ -193,6 +199,32 @@ export const requestDeliveryUpdateSchema = z.object({
     .max(50, 'Demasiados productos.'),
   autoComplete: optionalBoolean,
   note: optionalText(300)
+});
+
+export const requestSupplierUpdateSchema = z.object({
+  supplierContact: optionalText(120),
+  supplierDetails: optionalText(300),
+  notes: optionalText(500)
+});
+
+export const requestApprovalCreateSchema = z.object({
+  targetApproverId: nullableOptionalId,
+  note: optionalText(300)
+});
+
+export const requestApprovalDecisionSchema = z.object({
+  decision: z.enum(['approved', 'rejected'], {
+    errorMap: () => ({ message: 'La decisión debe ser "approved" o "rejected".' })
+  }),
+  note: optionalText(300)
+});
+
+export const reminderConfigSchema = z.object({
+  enabled: requiredBoolean,
+  time: z
+    .string()
+    .trim()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Usa el formato HH:MM (ej. 08:00).')
 });
 
 export const reportQuerySchema = z.object({

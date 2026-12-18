@@ -19,7 +19,7 @@ import { Textarea } from '../../../components/Textarea.jsx';
 import { useAsyncResource } from '../../../hooks/useAsyncResource.js';
 import { useRealtime } from '../../../hooks/useSocket.jsx';
 import { catalogApi } from '../../../services/catalogService.js';
-import { ROLES, SOCKET_EVENTS } from '../../../utils/constants.js';
+import { isAdminRole, SOCKET_EVENTS } from '../../../utils/constants.js';
 import { localDateInput, pluralize } from '../../../utils/format.js';
 import { requestsApi } from '../services/requestsService.js';
 
@@ -46,7 +46,7 @@ function initialForm(user) {
 }
 
 export function NewRequestModal({ open, onClose, onCreated, user }) {
-  const isAdmin = user?.role === ROLES.ADMIN;
+  const isAdmin = isAdminRole(user?.role);
   const needsAreaPicker = isAdmin && !user?.areaId;
 
   const [form, setForm] = useState(() => initialForm(user));

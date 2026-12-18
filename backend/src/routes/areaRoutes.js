@@ -11,13 +11,23 @@ const router = Router();
 router.use(authenticate);
 
 router.get('/', areaController.list);
-router.post('/', authorize(ROLES.ADMIN), validate({ body: areaCreateSchema }), areaController.create);
+router.post(
+  '/',
+  authorize(ROLES.ADMIN, ROLES.AUTORIZADOR),
+  validate({ body: areaCreateSchema }),
+  areaController.create
+);
 router.patch(
   '/:id',
-  authorize(ROLES.ADMIN),
+  authorize(ROLES.ADMIN, ROLES.AUTORIZADOR),
   validate({ params: paramIdSchema, body: areaUpdateSchema }),
   areaController.update
 );
-router.delete('/:id', authorize(ROLES.ADMIN), validate({ params: paramIdSchema }), areaController.remove);
+router.delete(
+  '/:id',
+  authorize(ROLES.ADMIN, ROLES.AUTORIZADOR),
+  validate({ params: paramIdSchema }),
+  areaController.remove
+);
 
 export default router;

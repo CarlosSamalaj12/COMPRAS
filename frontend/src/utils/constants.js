@@ -1,20 +1,42 @@
 export const ROLES = Object.freeze({
   ADMIN: 'admin',
+  AUTORIZADOR: 'autorizador',
   COMPRAS: 'compras',
   SOLICITANTE: 'solicitante'
 });
 
+export function isAdminRole(role) {
+  return role === ROLES.ADMIN || role === ROLES.AUTORIZADOR;
+}
+
+export function isApproverRole(role) {
+  return role === ROLES.AUTORIZADOR || role === ROLES.ADMIN;
+}
+
+export function isPurchasingRole(role) {
+  return role === ROLES.COMPRAS || role === ROLES.ADMIN || role === ROLES.AUTORIZADOR;
+}
+
 export const ROLE_OPTIONS = [
   { value: 'solicitante', label: 'Solicitante (área operativa)' },
   { value: 'compras', label: 'Encargado de Compras' },
+  { value: 'autorizador', label: 'Autorizador de Compras (privilegios de Admin)' },
   { value: 'admin', label: 'Administrador' }
 ];
 
 export const ROLE_META = {
   admin: { label: 'Administrador', tone: 'violet' },
+  autorizador: { label: 'Autorizador', tone: 'amber' },
   compras: { label: 'Compras', tone: 'teal' },
   solicitante: { label: 'Solicitante', tone: 'neutral' }
 };
+
+export const APPROVAL_STATUS = Object.freeze({
+  NONE: 'none',
+  PENDING: 'pending',
+  APPROVED: 'approved',
+  REJECTED: 'rejected'
+});
 
 // Los valores deben coincidir exactamente con el backend.
 export const REQUEST_STATUS = Object.freeze({
@@ -57,7 +79,10 @@ export const STATUS_OPTIONS = STATUS_LIST.map((item) => ({ value: item.value, la
 export const SOCKET_EVENTS = Object.freeze({
   REQUEST_CREATED: 'request:created',
   REQUEST_UPDATED: 'request:updated',
+  APPROVAL_REQUESTED: 'request:approval-requested',
+  APPROVAL_DECIDED: 'request:approval-decided',
   ARCHIVE_CONFIG_UPDATED: 'requests:archive-config-updated',
+  REMINDER_CONFIG_UPDATED: 'requests:reminder-config-updated',
   REPORT_UPDATED: 'report:updated',
   DAILY_CHANGED: 'daily:changed',
   ACTIVITY_CREATED: 'activity:created',

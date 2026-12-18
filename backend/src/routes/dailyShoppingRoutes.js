@@ -13,7 +13,7 @@ import { validate } from '../middlewares/validate.js';
 
 const router = Router();
 
-router.use(authenticate, authorize(ROLES.COMPRAS, ROLES.ADMIN));
+router.use(authenticate, authorize(ROLES.COMPRAS, ROLES.ADMIN, ROLES.AUTORIZADOR));
 
 router.get('/', validate({ query: dailyListQuerySchema }), dailyShoppingController.list);
 router.post('/', validate({ body: dailyCreateSchema }), dailyShoppingController.create);

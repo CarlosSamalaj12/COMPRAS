@@ -13,7 +13,7 @@ import { validate } from '../middlewares/validate.js';
 
 const router = Router();
 
-router.use(authenticate, authorize(ROLES.ADMIN));
+router.use(authenticate, authorize(ROLES.ADMIN, ROLES.AUTORIZADOR));
 
 router.get('/', validate({ query: userListQuerySchema }), userController.list);
 router.post('/', validate({ body: userCreateSchema }), userController.create);
