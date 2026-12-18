@@ -13,6 +13,8 @@ import {
   requestCreateSchema,
   requestDeliveryUpdateSchema,
   requestListQuerySchema,
+  requestNudgeSchema,
+  requestReceiptSchema,
   requestStatusSchemaBody,
   requestSupplierUpdateSchema
 } from '../middlewares/schemas.js';
@@ -87,6 +89,16 @@ router.post(
   authorize(...APPROVER_ROLES),
   validate({ params: paramIdSchema, body: requestApprovalDecisionSchema }),
   requestController.decideApproval
+);
+router.post(
+  '/:id/receipt',
+  validate({ params: paramIdSchema, body: requestReceiptSchema }),
+  requestController.confirmReceipt
+);
+router.post(
+  '/:id/nudge',
+  validate({ params: paramIdSchema, body: requestNudgeSchema }),
+  requestController.nudge
 );
 
 export default router;

@@ -30,6 +30,16 @@ function toRequest(row) {
     approvalDecidedByName: row.approval_decided_by_name || '',
     approvalDecidedAt: row.approval_decided_at ?? null,
     approvalDecisionNote: row.approval_decision_note || '',
+    receiptStatus: row.receipt_status || 'none',
+    receiptConfirmedById: row.receipt_confirmed_by_id ?? null,
+    receiptConfirmedByName: row.receipt_confirmed_by_name || '',
+    receiptConfirmedAt: row.receipt_confirmed_at ?? null,
+    receiptNote: row.receipt_note || '',
+    nudgeCount: Number(row.nudge_count ?? 0),
+    lastNudgeAt: row.last_nudge_at ?? null,
+    lastNudgeById: row.last_nudge_by_id ?? null,
+    lastNudgeByName: row.last_nudge_by_name || '',
+    lastNudgeNote: row.last_nudge_note || '',
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -374,6 +384,42 @@ export const requestModel = {
       [limit]
     );
     return hydrate(rows);
+  },
+
+  listReceiptIssues(limit = 30) {
+    const rows = all(
+      `SELECT * FROM requests
+       WHERE receipt_status = 'issue'
+       ORDER BY receipt_confirmed_at DESC, id DESC
+       LIMIT ?`,
+      [limit]
+    );
+    return hydrate(rows);
+  },
+
+  updateReceipt(id, { receiptStatus, userId = null, userName = '', confirmedAt = null, note = '' }) {
+    const now = nowIso();
+    run(
+      `UPDATE requests
+       SET receipt_status = ?, receipt_confirmed_by_id = ?, receipt_confirmed_by_name = ?,
+           receipt_confirmed_at = ?, receipt_note = ?, updated_at = ?
+       WHERE id = ?`,
+      [receiptStatus, userId, userName, confirmedAt, note, now, id]
+    );
+    return this.findById(id);
+  },
+
+  recordNudge(id, { userId = null, userName = '', note = '' }) {
+    const now = nowIso();
+    run(
+      `UPDATE requests
+       SET nudge_count = COALESCE(nudge_count, 0) + 1,
+           last_nudge_at = ?, last_nudge_by_id = ?, last_nudge_by_name = ?,
+           last_nudge_note = ?, updated_at = ?
+       WHERE id = ?`,
+      [now, userId, userName, note, now, id]
+    );
+    return this.findById(id);
   },
 
   updateApproval(id, fields) {

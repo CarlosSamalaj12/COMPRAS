@@ -39,6 +39,18 @@ export const requestsApi = {
       body: { decision, note }
     }),
 
+  confirmReceipt: (id, { status, note = '' }) =>
+    apiRequest(`/api/requests/${id}/receipt`, {
+      method: 'POST',
+      body: { status, note }
+    }).then((data) => data.request),
+
+  nudge: (id, { note = '' } = {}) =>
+    apiRequest(`/api/requests/${id}/nudge`, {
+      method: 'POST',
+      body: { note }
+    }).then((data) => data.request),
+
   assignees: (areaId) =>
     apiRequest(`/api/requests/assignees${buildQuery({ areaId })}`).then((data) => data.items),
 

@@ -151,6 +151,34 @@ db.exec(`
     created_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS suppliers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    phone TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    created_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_by_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS request_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    area_id INTEGER NOT NULL REFERENCES areas(id) ON DELETE CASCADE,
+    area_name TEXT NOT NULL,
+    name TEXT NOT NULL,
+    items_json TEXT NOT NULL,
+    supplier_contact TEXT NOT NULL DEFAULT '',
+    supplier_details TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    created_by_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_by_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_requests_status ON requests(status);
   CREATE INDEX IF NOT EXISTS idx_requests_area ON requests(area_id);
   CREATE INDEX IF NOT EXISTS idx_requests_date ON requests(request_date);
@@ -164,6 +192,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_logs(created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_activity_category ON activity_logs(category);
   CREATE INDEX IF NOT EXISTS idx_activity_actor ON activity_logs(actor_id);
+  CREATE INDEX IF NOT EXISTS idx_suppliers_active ON suppliers(active);
+  CREATE INDEX IF NOT EXISTS idx_templates_area ON request_templates(area_id);
 `);
 
 // Migración segura para permitir rol 'autorizador' en bases de datos existentes.
@@ -213,7 +243,17 @@ const requestApprovalMigrations = [
   ['approval_decided_by_id', 'INTEGER REFERENCES users(id) ON DELETE SET NULL'],
   ['approval_decided_by_name', "TEXT NOT NULL DEFAULT ''"],
   ['approval_decided_at', 'TEXT'],
-  ['approval_decision_note', "TEXT NOT NULL DEFAULT ''"]
+  ['approval_decision_note', "TEXT NOT NULL DEFAULT ''"],
+  ['receipt_status', "TEXT NOT NULL DEFAULT 'none'"],
+  ['receipt_confirmed_by_id', 'INTEGER REFERENCES users(id) ON DELETE SET NULL'],
+  ['receipt_confirmed_by_name', "TEXT NOT NULL DEFAULT ''"],
+  ['receipt_confirmed_at', 'TEXT'],
+  ['receipt_note', "TEXT NOT NULL DEFAULT ''"],
+  ['nudge_count', 'INTEGER NOT NULL DEFAULT 0'],
+  ['last_nudge_at', 'TEXT'],
+  ['last_nudge_by_id', 'INTEGER REFERENCES users(id) ON DELETE SET NULL'],
+  ['last_nudge_by_name', "TEXT NOT NULL DEFAULT ''"],
+  ['last_nudge_note', "TEXT NOT NULL DEFAULT ''"]
 ];
 for (const [column, definition] of requestApprovalMigrations) {
   if (!requestColumns.has(column)) {
@@ -221,6 +261,7 @@ for (const [column, definition] of requestApprovalMigrations) {
   }
 }
 db.exec('CREATE INDEX IF NOT EXISTS idx_requests_approval ON requests(approval_status);');
+db.exec('CREATE INDEX IF NOT EXISTS idx_requests_receipt ON requests(receipt_status);');
 
 const dailyColumns = new Set(
   db.prepare('PRAGMA table_info(daily_shopping_items)').all().map((column) => column.name)

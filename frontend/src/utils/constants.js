@@ -38,6 +38,12 @@ export const APPROVAL_STATUS = Object.freeze({
   REJECTED: 'rejected'
 });
 
+export const RECEIPT_STATUS = Object.freeze({
+  NONE: 'none',
+  CONFIRMED: 'confirmed',
+  ISSUE: 'issue'
+});
+
 // Los valores deben coincidir exactamente con el backend.
 export const REQUEST_STATUS = Object.freeze({
   EN_BODEGA: 'En Bodega',
@@ -81,6 +87,8 @@ export const SOCKET_EVENTS = Object.freeze({
   REQUEST_UPDATED: 'request:updated',
   APPROVAL_REQUESTED: 'request:approval-requested',
   APPROVAL_DECIDED: 'request:approval-decided',
+  RECEIPT_UPDATED: 'request:receipt-updated',
+  REQUEST_NUDGED: 'request:nudged',
   ARCHIVE_CONFIG_UPDATED: 'requests:archive-config-updated',
   REMINDER_CONFIG_UPDATED: 'requests:reminder-config-updated',
   REPORT_UPDATED: 'report:updated',
@@ -89,6 +97,8 @@ export const SOCKET_EVENTS = Object.freeze({
   USER_UPDATED: 'user:updated',
   USER_DELETED: 'user:deleted',
   AREA_CHANGED: 'area:changed',
+  SUPPLIER_CHANGED: 'supplier:changed',
+  TEMPLATE_CHANGED: 'template:changed',
   PASSKEY_CHANGED: 'passkey:changed'
 });
 

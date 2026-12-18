@@ -2,11 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
+  Bookmark,
+  BookmarkPlus,
   Building2,
   Camera,
   ChevronDown,
   Image as ImageIcon,
   Plus,
+  Repeat2,
   Trash2,
   X
 } from 'lucide-react';
@@ -19,6 +22,9 @@ import { Textarea } from '../../../components/Textarea.jsx';
 import { useAsyncResource } from '../../../hooks/useAsyncResource.js';
 import { useRealtime } from '../../../hooks/useSocket.jsx';
 import { catalogApi } from '../../../services/catalogService.js';
+import { suppliersApi } from '../../../services/suppliersService.js';
+import { templatesApi } from '../../../services/templatesService.js';
+import { toast } from '../../../store/toastStore.js';
 import { isAdminRole, SOCKET_EVENTS } from '../../../utils/constants.js';
 import { localDateInput, pluralize } from '../../../utils/format.js';
 import { requestsApi } from '../services/requestsService.js';
@@ -45,7 +51,7 @@ function initialForm(user) {
   };
 }
 
-export function NewRequestModal({ open, onClose, onCreated, user }) {
+export function NewRequestModal({ open, onClose, onCreated, user, initialDraft = null }) {
   const isAdmin = isAdminRole(user?.role);
   const needsAreaPicker = isAdmin && !user?.areaId;
 
@@ -54,6 +60,9 @@ export function NewRequestModal({ open, onClose, onCreated, user }) {
   const [itemErrors, setItemErrors] = useState({});
   const [photos, setPhotos] = useState([]);
   const [optionalOpen, setOptionalOpen] = useState(false);
+  const [saveAsTemplate, setSaveAsTemplate] = useState(false);
+  const [templateName, setTemplateName] = useState('');
+  const [deletingTemplateId, setDeletingTemplateId] = useState(null);
   const [errors, setErrors] = useState(EMPTY_ERRORS);
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -79,6 +88,18 @@ export function NewRequestModal({ open, onClose, onCreated, user }) {
   );
   const purchasingCount = (assigneesResource.data || []).length;
 
+  const suppliersResource = useAsyncResource(
+    () => (open ? suppliersApi.list() : Promise.resolve([])),
+    [open]
+  );
+  const savedSuppliers = suppliersResource.data || [];
+
+  const templatesResource = useAsyncResource(
+    () => (open ? templatesApi.list({ areaId: selectedAreaId || '' }) : Promise.resolve([])),
+    [open, selectedAreaId]
+  );
+  const templates = templatesResource.data || [];
+
   // Mantiene sincronizada el área del usuario y los catálogos si un admin los edita en tiempo real.
   useEffect(() => {
     if (!open) return;
@@ -96,6 +117,14 @@ export function NewRequestModal({ open, onClose, onCreated, user }) {
     if (open) assigneesResource.refresh();
   });
 
+  useRealtime([SOCKET_EVENTS.SUPPLIER_CHANGED], () => {
+    if (open) suppliersResource.refresh();
+  });
+
+  useRealtime([SOCKET_EVENTS.TEMPLATE_CHANGED], () => {
+    if (open) templatesResource.refresh();
+  });
+
   const readAsDataUrl = (file) =>
     new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -109,18 +138,42 @@ export function NewRequestModal({ open, onClose, onCreated, user }) {
       setPhotos([]);
       return;
     }
-    setForm(initialForm(user));
-    setItems([emptyItem()]);
+    const baseForm = initialForm(user);
+    if (initialDraft) {
+      baseForm.supplierContact = initialDraft.supplierContact || '';
+      baseForm.supplierDetails = initialDraft.supplierDetails || '';
+      baseForm.notes = initialDraft.notes || '';
+      if (!user?.areaId && initialDraft.areaId) {
+        baseForm.areaId = String(initialDraft.areaId);
+      }
+      const draftItems =
+        initialDraft.items?.length > 0
+          ? initialDraft.items.map((entry) => ({
+              key: nextKey(),
+              quantity: String(entry.quantity || 1),
+              description: entry.description || ''
+            }))
+          : [emptyItem()];
+      setItems(draftItems);
+      setOptionalOpen(
+        Boolean(baseForm.supplierContact || baseForm.supplierDetails || baseForm.notes)
+      );
+    } else {
+      setItems([emptyItem()]);
+      setOptionalOpen(false);
+    }
+    setForm(baseForm);
+    setSaveAsTemplate(false);
+    setTemplateName('');
     setItemErrors({});
     setPhotos([]);
-    setOptionalOpen(false);
     setErrors(EMPTY_ERRORS);
     setFormError('');
     setSubmitting(false);
     if (galleryInputRef.current) galleryInputRef.current.value = '';
     if (cameraInputRef.current) cameraInputRef.current.value = '';
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, initialDraft]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -135,6 +188,58 @@ export function NewRequestModal({ open, onClose, onCreated, user }) {
       document.removeEventListener('keydown', onKey);
     };
   }, [open, submitting, onClose]);
+
+  const applyTemplate = (tpl) => {
+    if (!tpl) return;
+    const loaded =
+      tpl.items?.length > 0
+        ? tpl.items.map((entry) => ({
+            key: nextKey(),
+            quantity: String(entry.quantity || 1),
+            description: entry.description || ''
+          }))
+        : [emptyItem()];
+    setItems(loaded);
+    setItemErrors({});
+    if (tpl.supplierContact || tpl.supplierDetails || tpl.notes) {
+      setForm((prev) => ({
+        ...prev,
+        supplierContact: tpl.supplierContact || prev.supplierContact,
+        supplierDetails: tpl.supplierDetails || prev.supplierDetails,
+        notes: tpl.notes || prev.notes
+      }));
+      setOptionalOpen(true);
+    }
+    toast.info(`Lista “${tpl.name}” cargada (${loaded.length} productos).`);
+  };
+
+  const handleDeleteTemplate = async (event, tpl) => {
+    event.stopPropagation();
+    if (deletingTemplateId) return;
+    setDeletingTemplateId(tpl.id);
+    try {
+      await templatesApi.remove(tpl.id);
+      templatesResource.refresh();
+      toast.info(`Lista frecuente “${tpl.name}” eliminada.`);
+    } catch (error) {
+      toast.error(error?.message || 'No se pudo eliminar la lista.');
+    } finally {
+      setDeletingTemplateId(null);
+    }
+  };
+
+  const applySavedSupplier = (supplierId) => {
+    const chosen = savedSuppliers.find((s) => String(s.id) === String(supplierId));
+    if (!chosen) return;
+    const detailsText = [chosen.name, chosen.category ? `(${chosen.category})` : '', chosen.notes]
+      .filter(Boolean)
+      .join(' · ');
+    setForm((prev) => ({
+      ...prev,
+      supplierContact: chosen.phone || prev.supplierContact,
+      supplierDetails: detailsText
+    }));
+  };
 
   const setField = (field, value) => {
     setForm((previous) => ({ ...previous, [field]: value }));
@@ -297,6 +402,23 @@ export function NewRequestModal({ open, onClose, onCreated, user }) {
     setSubmitting(true);
     try {
       const created = await requestsApi.create(payload);
+      if (saveAsTemplate && templateName.trim().length >= 2) {
+        try {
+          await templatesApi.create({
+            areaId: selectedAreaId ? Number(selectedAreaId) : undefined,
+            name: templateName.trim(),
+            items: items.map((item) => ({
+              quantity: Number(item.quantity),
+              description: item.description.trim()
+            })),
+            supplierContact: form.supplierContact.trim(),
+            supplierDetails: form.supplierDetails.trim(),
+            notes: form.notes.trim()
+          });
+        } catch {
+          // No bloquea la solicitud ya creada si falla guardar la plantilla.
+        }
+      }
       onCreated?.(created);
     } catch (error) {
       const detail = error?.details?.[0];
@@ -374,6 +496,52 @@ export function NewRequestModal({ open, onClose, onCreated, user }) {
                 <AlertCircle size={18} aria-hidden="true" />
                 <p>{formError}</p>
               </div>
+            ) : null}
+
+            {initialDraft?.id ? (
+              <div className="newreq-repeat-banner">
+                <Repeat2 size={15} aria-hidden="true" />
+                <span>
+                  Repitiendo solicitud <strong>#{initialDraft.id}</strong> · revisa cantidades y agrega al
+                  menos una foto.
+                </span>
+              </div>
+            ) : null}
+
+            {templates.length > 0 ? (
+              <section className="newreq-templates-box">
+                <div className="newreq-templates-head">
+                  <span>
+                    <Bookmark size={14} aria-hidden="true" /> Listas frecuentes
+                  </span>
+                  <small>Toca una lista para llenar los productos</small>
+                </div>
+                <div className="newreq-templates-strip">
+                  {templates.map((tpl) => (
+                    <div key={tpl.id} className="newreq-template-chip">
+                      <button
+                        type="button"
+                        className="newreq-template-chip-main"
+                        onClick={() => applyTemplate(tpl)}
+                        disabled={submitting}
+                      >
+                        <strong>{tpl.name}</strong>
+                        <span>{tpl.items.length} prod.</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="newreq-template-chip-del"
+                        onClick={(event) => handleDeleteTemplate(event, tpl)}
+                        disabled={deletingTemplateId === tpl.id}
+                        aria-label={`Eliminar lista ${tpl.name}`}
+                        title="Eliminar lista frecuente"
+                      >
+                        <X size={12} aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </section>
             ) : null}
 
             <div className="newreq-meta-card">
@@ -633,6 +801,26 @@ export function NewRequestModal({ open, onClose, onCreated, user }) {
 
               {optionalOpen ? (
                 <div className="newreq-accordion-body">
+                  {savedSuppliers.length > 0 ? (
+                    <Field label="Elegir proveedor guardado" htmlFor="request-saved-supplier">
+                      <Select
+                        id="request-saved-supplier"
+                        value=""
+                        onChange={(event) => applySavedSupplier(event.target.value)}
+                        placeholder="Seleccionar del catálogo de proveedores…"
+                        disabled={submitting}
+                      >
+                        {savedSuppliers.map((sup) => (
+                          <option key={sup.id} value={String(sup.id)}>
+                            {sup.name}
+                            {sup.category ? ` · ${sup.category}` : ''}
+                            {sup.phone ? ` (${sup.phone})` : ''}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  ) : null}
+
                   <div className="form-grid">
                     <Field label="Contacto del proveedor" htmlFor="request-contact">
                       <Input
@@ -671,6 +859,35 @@ export function NewRequestModal({ open, onClose, onCreated, user }) {
                     />
                   </Field>
                 </div>
+              ) : null}
+            </div>
+            <div className="newreq-save-template">
+              <label className="newreq-save-template-toggle" htmlFor="newreq-save-tpl-check">
+                <input
+                  id="newreq-save-tpl-check"
+                  type="checkbox"
+                  checked={saveAsTemplate}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setSaveAsTemplate(checked);
+                    if (checked && !templateName) {
+                      setTemplateName(user?.areaName ? `Lista semanal ${user.areaName}` : 'Lista frecuente');
+                    }
+                  }}
+                  disabled={submitting}
+                />
+                <BookmarkPlus size={15} aria-hidden="true" />
+                <span>Guardar estos productos como lista frecuente</span>
+              </label>
+              {saveAsTemplate ? (
+                <Input
+                  type="text"
+                  maxLength={100}
+                  placeholder="Nombre de la lista (ej. Pedido semanal Cocina)"
+                  value={templateName}
+                  onChange={(event) => setTemplateName(event.target.value)}
+                  disabled={submitting}
+                />
               ) : null}
             </div>
           </div>

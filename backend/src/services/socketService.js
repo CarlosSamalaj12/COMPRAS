@@ -112,6 +112,28 @@ export function emitApprovalDecided(request, decision, recipientIds = []) {
   });
 }
 
+export function emitReceiptUpdated(request, status, actorName = '') {
+  if (!io || !request) return;
+  emitToRooms([ROOMS.purchasing], SOCKET_EVENTS.RECEIPT_UPDATED, {
+    request,
+    receiptStatus: status,
+    actorName,
+    note: request.receiptNote,
+    at: new Date().toISOString()
+  });
+}
+
+export function emitRequestNudged(request, actorName = '', note = '') {
+  if (!io || !request) return;
+  emitToRooms([ROOMS.purchasing], SOCKET_EVENTS.REQUEST_NUDGED, {
+    request,
+    actorName,
+    note,
+    nudgeCount: request.nudgeCount,
+    at: new Date().toISOString()
+  });
+}
+
 export function emitArchiveConfigUpdated(config) {
   if (!io) return;
   io.emit(SOCKET_EVENTS.ARCHIVE_CONFIG_UPDATED, config);
@@ -183,6 +205,18 @@ export function emitUserDeleted(userId) {
 export function emitAreaChanged(payload) {
   if (!io) return;
   io.emit(SOCKET_EVENTS.AREA_CHANGED, payload);
+}
+
+export function emitSupplierChanged(payload) {
+  if (!io) return;
+  io.emit(SOCKET_EVENTS.SUPPLIER_CHANGED, payload);
+}
+
+export function emitTemplateChanged(payload) {
+  if (!io) return;
+  const rooms = [ROOMS.purchasing];
+  if (payload?.areaId != null) rooms.push(ROOMS.area(payload.areaId));
+  emitToRooms(rooms, SOCKET_EVENTS.TEMPLATE_CHANGED, payload);
 }
 
 export function emitPasskeyChanged(userId) {

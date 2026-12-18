@@ -8389,3 +8389,484 @@ input[type='date'].input {
   background: #147a49;
   color: #fff;
 }
+
+
+/* =========================================================
+   Proveedores + WhatsApp + Repetir solicitud + Plantillas
+   ========================================================= */
+.details-quick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.details-template-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 12px;
+  border: 1px solid #bcdbc9;
+  border-radius: 13px;
+  background: #f0f8f3;
+}
+
+.details-template-form label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--brand);
+}
+
+.details-template-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.details-template-row .input {
+  flex: 1;
+  min-height: 40px;
+}
+
+.details-supplier-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.whatsapp-quote-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 10px 11px;
+  border: 1px solid #bce4cb;
+  border-radius: 13px;
+  background: #eefaf2;
+}
+
+.whatsapp-supplier-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.whatsapp-supplier-select {
+  flex: 1;
+  min-height: 40px;
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.whatsapp-add-sup-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border: 1px solid #a9dab9;
+  border-radius: 10px;
+  background: var(--surface);
+  color: #136c3e;
+  transition: background 0.14s ease;
+}
+
+.whatsapp-add-sup-btn:hover {
+  background: #dcf4e5;
+}
+
+.whatsapp-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.whatsapp-quote-btn {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 42px;
+  padding: 8px 14px;
+  border-radius: 11px;
+  background: #1f8a4c;
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 700;
+  transition: background 0.14s ease, transform 0.1s ease;
+}
+
+.whatsapp-quote-btn:hover {
+  background: #18723e;
+}
+
+.whatsapp-quote-btn:active {
+  transform: scale(0.98);
+}
+
+.whatsapp-new-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 42px;
+  padding: 6px 11px;
+  border: 1px solid #a9dab9;
+  border-radius: 11px;
+  background: var(--surface);
+  color: #136c3e;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.whatsapp-new-link:hover {
+  background: #e2f6ea;
+}
+
+/* Modal Nueva solicitud: Repetir + Listas frecuentes */
+.newreq-repeat-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #b5dac6;
+  border-radius: 13px;
+  background: #ecf7f0;
+  color: var(--brand);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.newreq-repeat-banner svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.newreq-templates-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-soft);
+}
+
+.newreq-templates-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.newreq-templates-head span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--brand);
+}
+
+.newreq-templates-head small {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.newreq-templates-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.newreq-template-chip {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--line-strong);
+  border-radius: 99px;
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.newreq-template-chip:hover {
+  border-color: var(--brand-600);
+  background: #f1f8f4;
+}
+
+.newreq-template-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 6px 12px;
+  border: 0;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.newreq-template-chip-main strong {
+  font-weight: 700;
+}
+
+.newreq-template-chip-main span {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--brand);
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--brand-100);
+}
+
+.newreq-template-chip-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.newreq-template-chip-del:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.newreq-save-template {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 13px;
+  background: var(--surface-soft);
+}
+
+.newreq-save-template-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.newreq-save-template-toggle input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--brand);
+}
+
+/* Admin · Tarjetas de proveedor */
+.admin-supplier-phone {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--brand);
+}
+
+.admin-wa-btn {
+  border: 1px solid #a9dab9;
+  background: #eaf8ef;
+  color: #136c3e;
+  font-weight: 700;
+}
+
+.admin-wa-btn:hover {
+  background: #d8f2e2;
+}
+
+
+/* =========================================================
+   Confirmación de recibido + Reporte faltante + Seguimiento
+   ========================================================= */
+.receipt-banners-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.receipt-seal {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.receipt-seal.is-confirmed {
+  border-color: #a9dec0;
+  background: #e9f7ef;
+  color: #115c37;
+}
+
+.receipt-seal.is-issue {
+  border-color: #f3bab4;
+  background: #fdeeed;
+  color: var(--danger);
+}
+
+.receipt-seal.is-nudged {
+  border-color: #efd092;
+  background: #fef6e3;
+  color: #8b5107;
+}
+
+.receipt-seal-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.receipt-seal-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.receipt-seal-copy strong {
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+.receipt-seal-copy span {
+  font-size: 12px;
+  opacity: 0.92;
+}
+
+.receipt-seal-copy small {
+  font-size: 11px;
+  opacity: 0.78;
+}
+
+.req-receipt-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #b5dac6;
+  border-radius: 13px;
+  background: #f0f9f3;
+}
+
+.req-receipt-prompt-text {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--brand);
+}
+
+.req-receipt-prompt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.req-receipt-btn {
+  display: inline-flex;
+  flex: 1 1 130px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 11px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+.req-receipt-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.req-receipt-btn.is-confirm {
+  border: 1px solid #147a49;
+  background: #147a49;
+  color: #fff;
+}
+
+.req-receipt-btn.is-confirm:hover:not(:disabled) {
+  background: #10633b;
+}
+
+.req-receipt-btn.is-issue {
+  border: 1px solid #eab3ad;
+  background: var(--surface);
+  color: var(--danger);
+}
+
+.req-receipt-btn.is-issue:hover:not(:disabled) {
+  background: #fde8e6;
+}
+
+.req-action-nudge {
+  border: 1px solid #e7c073;
+  background: #fef6e4;
+  color: #8b5107;
+}
+
+.req-action-nudge:hover:not(:disabled) {
+  background: #fcebc4;
+}
+
+.details-nudge-btn {
+  border-color: #e7c073 !important;
+  background: #fef6e4 !important;
+  color: #8b5107 !important;
+}
+
+.details-nudge-btn:hover {
+  background: #fcebc4 !important;
+}
+
+.quick-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.quick-chip-btn {
+  padding: 6px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 99px;
+  background: var(--surface-soft);
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 700;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.quick-chip-btn:hover:not(:disabled) {
+  border-color: var(--brand-600);
+  background: var(--brand-100);
+  color: var(--brand);
+}
+
+.quick-chip-btn.is-selected {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: #fff;
+}
+
+.today-issues-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--danger) !important;
+}

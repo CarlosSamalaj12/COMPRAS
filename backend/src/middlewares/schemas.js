@@ -219,6 +219,17 @@ export const requestApprovalDecisionSchema = z.object({
   note: optionalText(300)
 });
 
+export const requestReceiptSchema = z.object({
+  status: z.enum(['confirmed', 'issue', 'none'], {
+    errorMap: () => ({ message: 'El estado de recepción no es válido.' })
+  }),
+  note: optionalText(300)
+});
+
+export const requestNudgeSchema = z.object({
+  note: optionalText(300)
+});
+
 export const reminderConfigSchema = z.object({
   enabled: requiredBoolean,
   time: z
@@ -281,6 +292,51 @@ export const pushSubscribeSchema = z.object({
 export const pushUnsubscribeSchema = z.object({
   endpoint: z.string().url('Endpoint inválido.').refine((url) => url.startsWith('https://'), 'El endpoint debe usar HTTPS.')
 });
+
+export const supplierCreateSchema = z.object({
+  name: z.string({ required_error: 'Escribe el nombre del proveedor.' }).trim().min(2, 'Mínimo 2 caracteres.').max(120, 'Máximo 120 caracteres.'),
+  phone: optionalText(40),
+  category: optionalText(80),
+  notes: optionalText(300),
+  active: requiredBoolean.default(true)
+});
+
+export const supplierUpdateSchema = z
+  .object({
+    name: z.string().trim().min(2, 'Mínimo 2 caracteres.').max(120, 'Máximo 120 caracteres.').optional(),
+    phone: optionalText(40).optional(),
+    category: optionalText(80).optional(),
+    notes: optionalText(300).optional(),
+    active: optionalBoolean
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: 'Envía al menos un campo para actualizar.'
+  });
+
+export const templateListQuerySchema = z.object({
+  areaId: optionalId
+});
+
+export const templateCreateSchema = z.object({
+  areaId: optionalId,
+  name: z.string({ required_error: 'Escribe un nombre para la lista.' }).trim().min(2, 'Mínimo 2 caracteres.').max(100, 'Máximo 100 caracteres.'),
+  items: requestItemsSchema,
+  supplierContact: optionalText(120),
+  supplierDetails: optionalText(300),
+  notes: optionalText(500)
+});
+
+export const templateUpdateSchema = z
+  .object({
+    name: z.string().trim().min(2, 'Mínimo 2 caracteres.').max(100, 'Máximo 100 caracteres.').optional(),
+    items: requestItemsSchema.optional(),
+    supplierContact: optionalText(120).optional(),
+    supplierDetails: optionalText(300).optional(),
+    notes: optionalText(500).optional()
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: 'Envía al menos un campo para actualizar.'
+  });
 
 export const paramIdSchema = z.object({ id: idParamSchema.shape.id });
 

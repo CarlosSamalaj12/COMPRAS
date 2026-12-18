@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   Bell,
   BellOff,
@@ -23,6 +24,7 @@ import { ApprovalBanner } from '../features/requests/components/ApprovalBanner.j
 import { ApprovalDecisionSheet } from '../features/requests/components/ApprovalDecisionSheet.jsx';
 import { MiniTimeline } from '../features/requests/components/MiniTimeline.jsx';
 import { PartialDeliverySheet } from '../features/requests/components/PartialDeliverySheet.jsx';
+import { ReceiptBanner } from '../features/requests/components/ReceiptBanner.jsx';
 import { ReminderConfigSheet } from '../features/requests/components/ReminderConfigSheet.jsx';
 import { RequestApprovalSheet } from '../features/requests/components/RequestApprovalSheet.jsx';
 import { RequestDetailsSheet } from '../features/requests/components/RequestDetailsSheet.jsx';
@@ -35,6 +37,7 @@ import {
   APPROVAL_STATUS,
   DEFAULT_ARCHIVED_STATUSES,
   isApproverRole,
+  RECEIPT_STATUS,
   REQUEST_STATUS
 } from '../utils/constants.js';
 import { formatDate, parseDateOnly, pluralize } from '../utils/format.js';
@@ -102,6 +105,7 @@ function TodayRequestCard({
       </div>
 
       <ApprovalBanner request={request} />
+      <ReceiptBanner request={request} />
 
       <div className="today-req-chips">
         {visibleItems.map((item, idx) => (
@@ -364,6 +368,24 @@ export function TodayPage() {
     }
   };
 
+  const handleResolveIssue = async (request) => {
+    if (!request || busyReqId) return;
+    setBusyReqId(request.id);
+    try {
+      const updated = await requestsApi.confirmReceipt(request.id, {
+        status: RECEIPT_STATUS.NONE,
+        note: ''
+      });
+      if (detailRequest?.id === request.id) setDetailRequest(updated);
+      refresh();
+      toast.success(`Incidencia resuelta en pedido #${request.id}.`);
+    } catch (err) {
+      toast.error(err?.message || 'No se pudo resolver la incidencia.');
+    } finally {
+      setBusyReqId(null);
+    }
+  };
+
   const handleCompleteDaily = async (item) => {
     if (busyDailyId) return;
     setBusyDailyId(item.id);
@@ -411,6 +433,7 @@ export function TodayPage() {
 
   const counts = data?.counts;
   const pendingApprovals = data?.pendingApprovals || [];
+  const receiptIssues = data?.receiptIssues || [];
   const reminderConfig = data?.reminderConfig || { enabled: true, time: '08:00' };
   const dailyTodayPending = (data?.dailyToday || []).filter((item) => !item.completed && !item.cancelled);
   const todayTotal = (counts?.dueToday ?? 0) + (counts?.dailyTodayPending ?? 0);
@@ -483,6 +506,12 @@ export function TodayPage() {
               </div>
 
               <div className="today-hero-pills">
+                {receiptIssues.length > 0 ? (
+                  <span className="today-stat-pill is-red">
+                    <AlertTriangle size={13} aria-hidden="true" />
+                    {pluralize(receiptIssues.length, 'incidencia')}
+                  </span>
+                ) : null}
                 {pendingApprovals.length > 0 ? (
                   <span className="today-stat-pill is-approval">
                     <ShieldAlert size={13} aria-hidden="true" />
@@ -507,6 +536,56 @@ export function TodayPage() {
                 </span>
               </div>
             </div>
+
+            {receiptIssues.length > 0 ? (
+              <section className="today-section">
+                <div className="today-section-head">
+                  <h2 className="today-issues-heading">
+                    <AlertTriangle size={17} aria-hidden="true" />
+                    <span>Incidencias de entrega ({receiptIssues.length})</span>
+                  </h2>
+                </div>
+                <div className="today-cards-grid">
+                  {receiptIssues.map((req) => (
+                    <article
+                      key={`issue-${req.id}`}
+                      className={`today-req-card is-overdue ${busyReqId === req.id ? 'is-busy' : ''}`.trim()}
+                    >
+                      <div className="today-req-top">
+                        <h3 className="today-req-folio">
+                          <span>#{req.id}</span>
+                          <span className="req-card-sep" aria-hidden="true">·</span>
+                          <span>{req.areaName}</span>
+                        </h3>
+                        <span className="today-urgency-pill is-overdue">
+                          <span className="status-dot" aria-hidden="true" />
+                          <span>Faltante / daño</span>
+                        </span>
+                      </div>
+                      <ReceiptBanner request={req} />
+                      <div className="today-req-actions">
+                        <button
+                          type="button"
+                          className="today-primary-btn"
+                          disabled={busyReqId === req.id}
+                          onClick={() => handleResolveIssue(req)}
+                        >
+                          <CheckCircle2 size={15} aria-hidden="true" />
+                          <span>Marcar resuelta</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="today-secondary-btn"
+                          onClick={() => setDetailRequest(req)}
+                        >
+                          Detalles
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            ) : null}
 
             {pendingApprovals.length > 0 ? (
               <section className="today-section today-approvals-section">
@@ -731,6 +810,7 @@ export function TodayPage() {
           setRejectTarget(target);
         }}
         onCancelApproval={handleCancelApproval}
+        onResolveIssue={handleResolveIssue}
         onUpdated={(updated) => {
           setDetailRequest(updated);
           refresh();

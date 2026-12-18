@@ -1,6 +1,8 @@
 import {
+  AlertTriangle,
   Archive,
   ArrowRight,
+  BellRing,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -11,17 +13,19 @@ import {
   Lock,
   MoreHorizontal,
   PackageCheck,
+  Repeat2,
   RotateCcw,
   ShieldCheck,
   ShieldPlus,
   ShieldX,
   StickyNote
 } from 'lucide-react';
-import { APPROVAL_STATUS, REQUEST_STATUS, STATUS_META } from '../../../utils/constants.js';
+import { APPROVAL_STATUS, RECEIPT_STATUS, REQUEST_STATUS, STATUS_META } from '../../../utils/constants.js';
 import { formatDate, formatDateTime, resolveAssetUrl, truncate } from '../../../utils/format.js';
 import { getDueUrgency, getNextStepAction, isTerminalStatus } from '../../../utils/workflow.js';
 import { ApprovalBanner } from './ApprovalBanner.jsx';
 import { MiniTimeline } from './MiniTimeline.jsx';
+import { ReceiptBanner } from './ReceiptBanner.jsx';
 
 const MAX_VISIBLE_ITEMS = 3;
 const MAX_VISIBLE_PHOTOS = 2;
@@ -30,6 +34,7 @@ export function RequestCard({
   request,
   canManage = false,
   canApprove = false,
+  canConfirmReceipt = false,
   busy = false,
   isArchived = false,
   showRequester = false,
@@ -39,7 +44,11 @@ export function RequestCard({
   onAdvanceStep,
   onOpenRequestApproval,
   onApproveQuick,
-  onRejectOpen
+  onRejectOpen,
+  onRepeatRequest,
+  onConfirmReceiptQuick,
+  onReportIssueOpen,
+  onNudgeOpen
 }) {
   const items =
     request.items?.length > 0
@@ -88,6 +97,18 @@ export function RequestCard({
       onOpenRequestApproval
   );
   const showMiniTimeline = !isArchived && !terminal;
+  const receiptEligible =
+    request.status === REQUEST_STATUS.ENTREGADO ||
+    request.status === REQUEST_STATUS.ENTREGA_PARCIAL ||
+    deliveredCount > 0;
+  const showReceiptPrompt = Boolean(
+    canConfirmReceipt &&
+      receiptEligible &&
+      request.receiptStatus !== RECEIPT_STATUS.CONFIRMED &&
+      onConfirmReceiptQuick &&
+      onReportIssueOpen
+  );
+  const showNudgeBtn = Boolean(!canManage && !terminal && onNudgeOpen);
 
   return (
     <article
@@ -142,6 +163,37 @@ export function RequestCard({
         </header>
 
         <ApprovalBanner request={request} />
+        <ReceiptBanner request={request} />
+
+        {showReceiptPrompt ? (
+          <div className="req-receipt-prompt">
+            <span className="req-receipt-prompt-text">
+              {request.receiptStatus === RECEIPT_STATUS.ISSUE
+                ? '¿Ya se resolvió el faltante o daño?'
+                : '¿Tu área ya recibió esta entrega?'}
+            </span>
+            <div className="req-receipt-prompt-actions">
+              <button
+                type="button"
+                className="req-receipt-btn is-confirm"
+                onClick={() => onConfirmReceiptQuick(request)}
+                disabled={busy}
+              >
+                <CheckCircle2 size={14} aria-hidden="true" />
+                <span>Confirmar recibido</span>
+              </button>
+              <button
+                type="button"
+                className="req-receipt-btn is-issue"
+                onClick={() => onReportIssueOpen(request)}
+                disabled={busy}
+              >
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span>Faltante / daño</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {showDeliveryState ? (
           canManage ? (
@@ -201,6 +253,37 @@ export function RequestCard({
                 }
               >
                 <ApprovalBanner request={request} />
+        <ReceiptBanner request={request} />
+
+        {showReceiptPrompt ? (
+          <div className="req-receipt-prompt">
+            <span className="req-receipt-prompt-text">
+              {request.receiptStatus === RECEIPT_STATUS.ISSUE
+                ? '¿Ya se resolvió el faltante o daño?'
+                : '¿Tu área ya recibió esta entrega?'}
+            </span>
+            <div className="req-receipt-prompt-actions">
+              <button
+                type="button"
+                className="req-receipt-btn is-confirm"
+                onClick={() => onConfirmReceiptQuick(request)}
+                disabled={busy}
+              >
+                <CheckCircle2 size={14} aria-hidden="true" />
+                <span>Confirmar recibido</span>
+              </button>
+              <button
+                type="button"
+                className="req-receipt-btn is-issue"
+                onClick={() => onReportIssueOpen(request)}
+                disabled={busy}
+              >
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span>Faltante / daño</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {showDeliveryState ? (
                   item.delivered ? (
@@ -395,25 +478,57 @@ export function RequestCard({
                   </button>
                 </>
               ) : canManage ? (
+                <>
+                  <button
+                    type="button"
+                    className={`req-action-btn ${isArchived ? 'req-action-restore' : 'req-action-primary'}`}
+                    onClick={() => onOpenStatusPicker?.(request)}
+                    disabled={busy}
+                  >
+                    {busy ? (
+                      <>
+                        <Loader2 size={15} className="spin" aria-hidden="true" />
+                        <span>Guardando…</span>
+                      </>
+                    ) : isArchived ? (
+                      <>
+                        <RotateCcw size={15} aria-hidden="true" />
+                        <span>Cambiar estado</span>
+                      </>
+                    ) : (
+                      <span>Cambiar estado</span>
+                    )}
+                  </button>
+                  {isArchived && onRepeatRequest ? (
+                    <button
+                      type="button"
+                      className="req-action-more"
+                      onClick={() => onRepeatRequest(request)}
+                      aria-label={`Repetir solicitud ${request.id}`}
+                      title="Volver a pedir"
+                    >
+                      <Repeat2 size={17} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                </>
+              ) : showNudgeBtn ? (
                 <button
                   type="button"
-                  className={`req-action-btn ${isArchived ? 'req-action-restore' : 'req-action-primary'}`}
-                  onClick={() => onOpenStatusPicker?.(request)}
+                  className="req-action-btn req-action-nudge"
+                  onClick={() => onNudgeOpen(request)}
                   disabled={busy}
                 >
-                  {busy ? (
-                    <>
-                      <Loader2 size={15} className="spin" aria-hidden="true" />
-                      <span>Guardando…</span>
-                    </>
-                  ) : isArchived ? (
-                    <>
-                      <RotateCcw size={15} aria-hidden="true" />
-                      <span>Cambiar estado</span>
-                    </>
-                  ) : (
-                    <span>Cambiar estado</span>
-                  )}
+                  <BellRing size={15} aria-hidden="true" />
+                  <span>Recordar a Compras</span>
+                </button>
+              ) : onRepeatRequest ? (
+                <button
+                  type="button"
+                  className="req-action-btn req-action-restore"
+                  onClick={() => onRepeatRequest(request)}
+                >
+                  <Repeat2 size={15} aria-hidden="true" />
+                  <span>Volver a pedir</span>
                 </button>
               ) : null}
             </>

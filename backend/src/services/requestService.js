@@ -2,6 +2,7 @@ import {
   APPROVAL_STATUS,
   DEFAULT_ARCHIVED_STATUSES,
   DEFAULT_REQUEST_STATUS,
+  RECEIPT_STATUS,
   REQUEST_STATUS,
   REQUEST_STATUS_VALUES,
   ROLES
@@ -18,9 +19,11 @@ import {
   emitApprovalDecided,
   emitApprovalRequested,
   emitArchiveConfigUpdated,
+  emitReceiptUpdated,
   emitReminderConfigUpdated,
   emitReportUpdated,
   emitRequestCreated,
+  emitRequestNudged,
   emitRequestUpdated
 } from './socketService.js';
 import { storageService } from './storageService.js';
@@ -52,6 +55,11 @@ const BLOCKED_WHILE_PENDING_APPROVAL = new Set([
   REQUEST_STATUS.ENTREGA_PARCIAL,
   REQUEST_STATUS.ENTREGADO
 ]);
+const RECEIPT_ELIGIBLE_STATUSES = new Set([
+  REQUEST_STATUS.ENTREGADO,
+  REQUEST_STATUS.ENTREGA_PARCIAL
+]);
+const NUDGE_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutos entre recordatorios por solicitud
 const VALID_STATUS_SET = new Set(REQUEST_STATUS_VALUES);
 
 function normalizeArchivedStatuses(statuses) {
@@ -562,16 +570,19 @@ export const requestService = {
     const dailyTodayPending = dailyTodayAll.filter((item) => !item.completed && !item.cancelled);
     const dailyTodayCompleted = dailyTodayAll.filter((item) => item.completed).length;
     const dailyUpcoming = dailyShoppingModel.listUpcoming(today, 20);
+    const receiptIssues = requestModel.listReceiptIssues(30);
 
     const overdue = overdueRequests.length;
     const dueToday = dueTodayRequests.length;
     const dailyPending = dailyTodayPending.length;
     const upcoming = upcomingRequests.length + dailyUpcoming.length;
     const pendingApprovalsCount = pendingApprovals.length;
+    const receiptIssuesCount = receiptIssues.length;
 
     const urgentRequestIds = new Set([
       ...overdueRequests.map((r) => r.id),
       ...dueTodayRequests.map((r) => r.id),
+      ...receiptIssues.map((r) => r.id),
       ...(user && isApproverRole(user.role) ? pendingApprovals.map((r) => r.id) : [])
     ]);
 
@@ -586,8 +597,10 @@ export const requestService = {
         dailyTodayCompleted,
         upcoming,
         pendingApprovals: pendingApprovalsCount,
+        receiptIssues: receiptIssuesCount,
         urgentTotal: urgentRequestIds.size + dailyPending
       },
+      receiptIssues,
       pendingApprovals,
       overdueRequests,
       dueTodayRequests,
@@ -847,6 +860,219 @@ export const requestService = {
     }
 
     return { request: updated, autoMovedToQuote };
+  },
+
+  confirmReceipt(user, id, { status, note = '' }) {
+    const current = requestModel.findById(id);
+    if (!current) throw notFound('Solicitud no encontrada.');
+    assertCanView(user, current);
+
+    const cleanNote = String(note || '').trim();
+
+    if (status === RECEIPT_STATUS.NONE) {
+      if (!isPurchasingRole(user.role)) {
+        throw forbidden('Solo Compras o un administrador pueden marcar una incidencia como resuelta.');
+      }
+      if (current.receiptStatus !== RECEIPT_STATUS.ISSUE) {
+        throw badRequest('Esta solicitud no tiene una incidencia de entrega activa.');
+      }
+      const updated = requestModel.updateReceipt(id, {
+        receiptStatus: RECEIPT_STATUS.NONE,
+        userId: null,
+        userName: '',
+        confirmedAt: null,
+        note: ''
+      });
+      const historyNote = cleanNote
+        ? `Incidencia resuelta por ${user.name}: ${cleanNote}`
+        : `Incidencia de entrega marcada como resuelta por ${user.name}`;
+      requestModel.addHistory({
+        requestId: id,
+        fromStatus: current.status,
+        toStatus: current.status,
+        changedById: user.id,
+        changedByName: user.name,
+        note: historyNote
+      });
+      emitRequestUpdated(updated, current.status);
+      emitReceiptUpdated(updated, RECEIPT_STATUS.NONE, user.name);
+      activityService.record(user, {
+        category: ACTIVITY_CATEGORIES.STATUS,
+        action: 'request.receipt_issue_resolved',
+        tone: 'teal',
+        entityType: 'request',
+        entityId: id,
+        title: `Incidencia resuelta · Solicitud #${id}`,
+        changeSummary: 'Lista para confirmar recibido',
+        details: cleanNote || updated.areaName
+      });
+      if (updated.requesterId && updated.requesterId !== user.id) {
+        void pushService
+          .sendToUsers([updated.requesterId], {
+            title: `Incidencia atendida · Pedido #${updated.id}`,
+            body: truncate(cleanNote || 'Compras atendió tu reporte. Ya puedes confirmar recibido.', 110),
+            url: '/requests',
+            tag: `receipt-resolved-${updated.id}`,
+            type: 'request:receipt-updated',
+            requestId: updated.id
+          })
+          .catch((error) => console.error('[push] notifyReceiptResolved:', error));
+      }
+      return updated;
+    }
+
+    const belongsToArea = user.areaId != null && current.areaId === user.areaId;
+    if (!belongsToArea && !isApproverRole(user.role)) {
+      throw forbidden('Solo el departamento solicitante (o un administrador) puede confirmar la recepción.');
+    }
+
+    const hasDelivered = (current.deliverySummary?.delivered ?? 0) > 0;
+    if (!RECEIPT_ELIGIBLE_STATUSES.has(current.status) && !hasDelivered) {
+      throw badRequest('Solo puedes confirmar recibido cuando Compras ya haya realizado una entrega parcial o total.');
+    }
+
+    if (status === RECEIPT_STATUS.ISSUE && cleanNote.length < 3) {
+      throw badRequest('Describe brevemente qué producto faltó o llegó dañado.');
+    }
+
+    const updated = requestModel.updateReceipt(id, {
+      receiptStatus: status,
+      userId: user.id,
+      userName: user.name,
+      confirmedAt: nowIso(),
+      note: cleanNote
+    });
+
+    const isConfirmed = status === RECEIPT_STATUS.CONFIRMED;
+    const historyNote = isConfirmed
+      ? cleanNote
+        ? `Recibido confirmado por ${user.name} (${current.areaName}): ${cleanNote}`
+        : `Recibido confirmado por ${user.name} (${current.areaName})`
+      : `Faltante / daño reportado por ${user.name} (${current.areaName}): ${cleanNote}`;
+
+    requestModel.addHistory({
+      requestId: id,
+      fromStatus: current.status,
+      toStatus: current.status,
+      changedById: user.id,
+      changedByName: user.name,
+      note: historyNote
+    });
+
+    emitRequestUpdated(updated, current.status);
+    emitReceiptUpdated(updated, status, user.name);
+    emitReportUpdated();
+    activityService.record(user, {
+      category: ACTIVITY_CATEGORIES.STATUS,
+      action: isConfirmed ? 'request.receipt_confirmed' : 'request.receipt_issue',
+      tone: isConfirmed ? 'green' : 'red',
+      entityType: 'request',
+      entityId: id,
+      title: isConfirmed
+        ? `Recibido confirmado · Solicitud #${id}`
+        : `Faltante/daño reportado · Solicitud #${id}`,
+      changeSummary: `${updated.areaName} · ${user.name}`,
+      details: cleanNote || truncate(itemsSummary(updated), 140)
+    });
+
+    const staffIds = userModel.listPurchasingStaffIds().filter((uid) => uid !== user.id);
+    if (staffIds.length > 0) {
+      void pushService
+        .sendToUsers(staffIds, {
+          title: isConfirmed
+            ? `Recibido confirmado · Pedido #${updated.id}`
+            : `Faltante / daño en pedido #${updated.id}`,
+          body: truncate(
+            isConfirmed
+              ? `${updated.areaName} (${user.name}) confirmó de recibido${cleanNote ? `: ${cleanNote}` : ''}`
+              : `${updated.areaName} (${user.name}): ${cleanNote}`,
+            120
+          ),
+          url: isConfirmed ? '/requests' : '/today',
+          tag: `receipt-${status}-${updated.id}`,
+          type: 'request:receipt-updated',
+          requestId: updated.id,
+          urgency: isConfirmed ? 'normal' : 'high'
+        })
+        .catch((error) => console.error('[push] notifyReceiptUpdated:', error));
+    }
+
+    return updated;
+  },
+
+  nudgeRequest(user, id, { note = '' } = {}) {
+    const current = requestModel.findById(id);
+    if (!current) throw notFound('Solicitud no encontrada.');
+    assertCanView(user, current);
+
+    if (TERMINAL_STATUS_SET.has(current.status)) {
+      throw badRequest('No puedes enviar seguimiento sobre una solicitud ya cerrada.');
+    }
+
+    if (current.lastNudgeAt) {
+      const elapsed = Date.now() - new Date(current.lastNudgeAt).getTime();
+      if (Number.isFinite(elapsed) && elapsed < NUDGE_COOLDOWN_MS) {
+        const remainingMin = Math.max(1, Math.ceil((NUDGE_COOLDOWN_MS - elapsed) / 60_000));
+        throw badRequest(
+          `Ya se envió un recordatorio recientemente. Podrás reenviar otro en ${remainingMin} min.`
+        );
+      }
+    }
+
+    const cleanNote = String(note || '').trim();
+    const updated = requestModel.recordNudge(id, {
+      userId: user.id,
+      userName: user.name,
+      note: cleanNote
+    });
+
+    const historyNote = cleanNote
+      ? `Seguimiento solicitado por ${user.name} (${current.areaName}): ${cleanNote}`
+      : `Seguimiento solicitado por ${user.name} (${current.areaName}) · requiere atención de Compras`;
+
+    requestModel.addHistory({
+      requestId: id,
+      fromStatus: current.status,
+      toStatus: current.status,
+      changedById: user.id,
+      changedByName: user.name,
+      note: historyNote
+    });
+
+    emitRequestUpdated(updated, current.status);
+    emitRequestNudged(updated, user.name, cleanNote);
+    activityService.record(user, {
+      category: ACTIVITY_CATEGORIES.REQUESTS,
+      action: 'request.nudged',
+      tone: 'amber',
+      entityType: 'request',
+      entityId: id,
+      title: `Seguimiento solicitado · Solicitud #${id}`,
+      changeSummary: `${updated.areaName} · aviso #${updated.nudgeCount}`,
+      details: cleanNote || truncate(itemsSummary(updated), 140)
+    });
+
+    const staffIds = userModel.listPurchasingStaffIds().filter((uid) => uid !== user.id);
+    if (staffIds.length > 0) {
+      void pushService
+        .sendToUsers(staffIds, {
+          title: `Seguimiento · Pedido #${updated.id} (${updated.areaName})`,
+          body: truncate(
+            cleanNote
+              ? `${user.name}: ${cleanNote}`
+              : `${user.name} solicita seguimiento: ${itemsSummary(updated)}`,
+            120
+          ),
+          url: '/today',
+          tag: `request-nudge-${updated.id}`,
+          type: 'request:nudged',
+          requestId: updated.id,
+          urgency: 'high'
+        })
+        .catch((error) => console.error('[push] notifyRequestNudged:', error));
+    }
+
+    return updated;
   },
 
   updateSupplier(user, id, { supplierContact, supplierDetails, notes }) {

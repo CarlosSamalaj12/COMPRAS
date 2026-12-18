@@ -110,6 +110,33 @@ export const requestController = {
     });
   }),
 
+  confirmReceipt: asyncHandler(async (req, res) => {
+    const request = requestService.confirmReceipt(
+      req.user,
+      Number(req.validated.params.id),
+      req.validated.body
+    );
+    return sendSuccess(res, { request }, {
+      message:
+        req.validated.body.status === 'confirmed'
+          ? 'Recepción confirmada correctamente.'
+          : req.validated.body.status === 'issue'
+            ? 'Reporte de faltante o daño enviado a Compras.'
+            : 'Incidencia marcada como resuelta.'
+    });
+  }),
+
+  nudge: asyncHandler(async (req, res) => {
+    const request = requestService.nudgeRequest(
+      req.user,
+      Number(req.validated.params.id),
+      req.validated.body
+    );
+    return sendSuccess(res, { request }, {
+      message: 'Recordatorio de seguimiento enviado a Compras.'
+    });
+  }),
+
   history: asyncHandler(async (req, res) => {
     const items = requestService.listHistory(req.user, Number(req.validated.params.id));
     return sendSuccess(res, { items });

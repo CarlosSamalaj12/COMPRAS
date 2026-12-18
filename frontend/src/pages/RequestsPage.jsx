@@ -22,7 +22,9 @@ import { EmptyState, ErrorState, LoadingBlock } from '../components/StateViews.j
 import { ApprovalDecisionSheet } from '../features/requests/components/ApprovalDecisionSheet.jsx';
 import { ArchiveRulesSheet } from '../features/requests/components/ArchiveRulesSheet.jsx';
 import { NewRequestModal } from '../features/requests/components/NewRequestModal.jsx';
+import { NudgeRequestSheet } from '../features/requests/components/NudgeRequestSheet.jsx';
 import { PartialDeliverySheet } from '../features/requests/components/PartialDeliverySheet.jsx';
+import { ReceiptIssueSheet } from '../features/requests/components/ReceiptIssueSheet.jsx';
 import { RequestApprovalSheet } from '../features/requests/components/RequestApprovalSheet.jsx';
 import { RequestCard } from '../features/requests/components/RequestCard.jsx';
 import { RequestDetailsSheet } from '../features/requests/components/RequestDetailsSheet.jsx';
@@ -41,6 +43,7 @@ import {
   isAdminRole,
   isApproverRole,
   isPurchasingRole,
+  RECEIPT_STATUS,
   REQUEST_STATUS,
   SOCKET_EVENTS,
   STATUS_LIST,
@@ -101,6 +104,7 @@ export function RequestsPage() {
   const [modalOpen, setModalOpen] = useState(
     () => searchParams.get('new') === '1' || searchParams.get('nuevo') === '1'
   );
+  const [repeatDraft, setRepeatDraft] = useState(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [savingRules, setSavingRules] = useState(false);
   const [statusFilter, setStatusFilter] = useState('');
@@ -113,6 +117,8 @@ export function RequestsPage() {
   const [detailRequest, setDetailRequest] = useState(null);
   const [approvalRequestTarget, setApprovalRequestTarget] = useState(null);
   const [rejectTarget, setRejectTarget] = useState(null);
+  const [receiptIssueTarget, setReceiptIssueTarget] = useState(null);
+  const [nudgeTarget, setNudgeTarget] = useState(null);
   const [approvalBusyId, setApprovalBusyId] = useState(null);
   const [localOverride, setLocalOverride] = useState(() =>
     canManage ? null : readLocalOverride(user.id)
@@ -281,6 +287,80 @@ export function RequestsPage() {
     }
   };
 
+  const canConfirmFor = (request) =>
+    Boolean(request && (canApprove || (user.areaId != null && request.areaId === user.areaId)));
+
+  const handleConfirmReceiptQuick = async (request) => {
+    if (!request || approvalBusyId) return;
+    setApprovalBusyId(request.id);
+    try {
+      const updated = await requestsApi.confirmReceipt(request.id, {
+        status: RECEIPT_STATUS.CONFIRMED,
+        note: ''
+      });
+      if (detailRequest?.id === request.id) setDetailRequest(updated);
+      refresh();
+      toast.success(`Recibido confirmado para solicitud #${request.id}. ¡Gracias!`);
+    } catch (err) {
+      toast.error(err?.message || 'No se pudo confirmar la recepción.');
+    } finally {
+      setApprovalBusyId(null);
+    }
+  };
+
+  const handleSubmitReceiptIssue = async (request, { status: receiptStatus, note }) => {
+    if (!request || approvalBusyId) return;
+    setApprovalBusyId(request.id);
+    try {
+      const updated = await requestsApi.confirmReceipt(request.id, {
+        status: receiptStatus,
+        note
+      });
+      setReceiptIssueTarget(null);
+      if (detailRequest?.id === request.id) setDetailRequest(updated);
+      refresh();
+      toast.info(`Reporte de faltante/daño enviado a Compras (Solicitud #${request.id}).`);
+    } catch (err) {
+      toast.error(err?.message || 'No se pudo enviar el reporte.');
+    } finally {
+      setApprovalBusyId(null);
+    }
+  };
+
+  const handleResolveReceiptIssue = async (request) => {
+    if (!request || approvalBusyId) return;
+    setApprovalBusyId(request.id);
+    try {
+      const updated = await requestsApi.confirmReceipt(request.id, {
+        status: RECEIPT_STATUS.NONE,
+        note: ''
+      });
+      if (detailRequest?.id === request.id) setDetailRequest(updated);
+      refresh();
+      toast.success(`Incidencia resuelta en solicitud #${request.id}.`);
+    } catch (err) {
+      toast.error(err?.message || 'No se pudo marcar la incidencia como resuelta.');
+    } finally {
+      setApprovalBusyId(null);
+    }
+  };
+
+  const handleSubmitNudge = async (request, { note }) => {
+    if (!request || approvalBusyId) return;
+    setApprovalBusyId(request.id);
+    try {
+      const updated = await requestsApi.nudge(request.id, { note });
+      setNudgeTarget(null);
+      if (detailRequest?.id === request.id) setDetailRequest(updated);
+      refresh();
+      toast.success(`Recordatorio enviado a Compras para la solicitud #${request.id}.`);
+    } catch (err) {
+      toast.error(err?.message || 'No se pudo enviar el recordatorio.');
+    } finally {
+      setApprovalBusyId(null);
+    }
+  };
+
   const handleCancelApproval = async (request) => {
     if (!request || approvalBusyId) return;
     setApprovalBusyId(request.id);
@@ -438,8 +518,20 @@ export function RequestsPage() {
     toast.info('Usando las reglas de auto-archivo del equipo.');
   };
 
+  const handleOpenNewModal = () => {
+    setRepeatDraft(null);
+    setModalOpen(true);
+  };
+
+  const handleRepeatRequest = (source) => {
+    if (!source || !canCreate) return;
+    setRepeatDraft(source);
+    setModalOpen(true);
+  };
+
   const handleCreated = (created) => {
     setModalOpen(false);
+    setRepeatDraft(null);
     const createdIsArchived = Boolean(created?.status && archivedSet.has(created.status));
     if (createdIsArchived) {
       toast.info(
@@ -513,7 +605,7 @@ export function RequestsPage() {
 
           <Button
             className="req-desktop-new-btn"
-            onClick={() => setModalOpen(true)}
+            onClick={handleOpenNewModal}
             disabled={!canCreate}
             title={!canCreate ? 'Tu usuario no tiene un área asignada.' : undefined}
           >
@@ -708,7 +800,7 @@ export function RequestsPage() {
                     <Archive size={16} aria-hidden="true" /> Ver archivadas ({archivedCount})
                   </Button>
                 ) : canCreate ? (
-                  <Button size="sm" onClick={() => setModalOpen(true)}>
+                  <Button size="sm" onClick={handleOpenNewModal}>
                     <Plus size={16} aria-hidden="true" /> Nueva solicitud
                   </Button>
                 ) : null
@@ -753,6 +845,7 @@ export function RequestsPage() {
                         request={request}
                         canManage={canManage}
                         canApprove={canApprove}
+                        canConfirmReceipt={canConfirmFor(request)}
                         busy={updatingId === request.id || approvalBusyId === request.id}
                         isArchived={archivedSet.has(request.status)}
                         showRequester={canManage}
@@ -763,6 +856,10 @@ export function RequestsPage() {
                         onOpenRequestApproval={setApprovalRequestTarget}
                         onApproveQuick={handleApproveQuick}
                         onRejectOpen={setRejectTarget}
+                        onRepeatRequest={canCreate ? handleRepeatRequest : undefined}
+                        onConfirmReceiptQuick={handleConfirmReceiptQuick}
+                        onReportIssueOpen={setReceiptIssueTarget}
+                        onNudgeOpen={setNudgeTarget}
                       />
                     ))}
                   </div>
@@ -777,6 +874,7 @@ export function RequestsPage() {
                   request={request}
                   canManage={canManage}
                   canApprove={canApprove}
+                  canConfirmReceipt={canConfirmFor(request)}
                   busy={updatingId === request.id || approvalBusyId === request.id}
                   isArchived={archivedSet.has(request.status)}
                   showRequester={canManage}
@@ -787,6 +885,10 @@ export function RequestsPage() {
                   onOpenRequestApproval={setApprovalRequestTarget}
                   onApproveQuick={handleApproveQuick}
                   onRejectOpen={setRejectTarget}
+                  onRepeatRequest={canCreate ? handleRepeatRequest : undefined}
+                  onConfirmReceiptQuick={handleConfirmReceiptQuick}
+                  onReportIssueOpen={setReceiptIssueTarget}
+                  onNudgeOpen={setNudgeTarget}
                 />
               ))}
             </div>
@@ -815,7 +917,7 @@ export function RequestsPage() {
         <button
           type="button"
           className="req-mobile-fab"
-          onClick={() => setModalOpen(true)}
+          onClick={handleOpenNewModal}
           aria-label="Nueva solicitud de compra"
         >
           <Plus size={20} aria-hidden="true" />
@@ -825,9 +927,13 @@ export function RequestsPage() {
 
       <NewRequestModal
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={() => {
+          setModalOpen(false);
+          setRepeatDraft(null);
+        }}
         onCreated={handleCreated}
         user={user}
+        initialDraft={repeatDraft}
       />
 
       <ArchiveRulesSheet
@@ -862,6 +968,8 @@ export function RequestsPage() {
         request={detailRequest}
         canManage={canManage}
         canApprove={canApprove}
+        canCreate={canCreate}
+        canConfirmReceipt={canConfirmFor(detailRequest)}
         onClose={() => setDetailRequest(null)}
         onOpenStatusPicker={(target) => setPickerRequest(target)}
         onOpenPartialDelivery={(target) => setPartialRequest(target)}
@@ -875,6 +983,11 @@ export function RequestsPage() {
           setRejectTarget(target);
         }}
         onCancelApproval={handleCancelApproval}
+        onRepeatRequest={canCreate ? handleRepeatRequest : undefined}
+        onConfirmReceiptQuick={handleConfirmReceiptQuick}
+        onReportIssueOpen={setReceiptIssueTarget}
+        onResolveIssue={handleResolveReceiptIssue}
+        onNudgeOpen={setNudgeTarget}
         onUpdated={(updated) => {
           setDetailRequest(updated);
           refresh();
@@ -896,6 +1009,20 @@ export function RequestsPage() {
         busy={Boolean(rejectTarget && approvalBusyId === rejectTarget.id)}
         onConfirm={handleConfirmDecision}
         onClose={() => setRejectTarget(null)}
+      />
+
+      <ReceiptIssueSheet
+        request={receiptIssueTarget}
+        busy={Boolean(receiptIssueTarget && approvalBusyId === receiptIssueTarget.id)}
+        onSubmit={handleSubmitReceiptIssue}
+        onClose={() => setReceiptIssueTarget(null)}
+      />
+
+      <NudgeRequestSheet
+        request={nudgeTarget}
+        busy={Boolean(nudgeTarget && approvalBusyId === nudgeTarget.id)}
+        onSubmit={handleSubmitNudge}
+        onClose={() => setNudgeTarget(null)}
       />
     </>
   );

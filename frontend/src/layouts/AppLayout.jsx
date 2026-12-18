@@ -19,7 +19,13 @@ import { useTodaySummary } from '../features/requests/hooks/useTodaySummary.js';
 import { SocketProvider, useRealtime, useSocketStatus } from '../hooks/useSocket.jsx';
 import { useAuthStore } from '../store/authStore.js';
 import { toast } from '../store/toastStore.js';
-import { APPROVAL_STATUS, isPurchasingRole, ROLES, SOCKET_EVENTS } from '../utils/constants.js';
+import {
+  APPROVAL_STATUS,
+  isPurchasingRole,
+  RECEIPT_STATUS,
+  ROLES,
+  SOCKET_EVENTS
+} from '../utils/constants.js';
 import { initials } from '../utils/format.js';
 
 const STAFF_ROLES = [ROLES.COMPRAS, ROLES.ADMIN, ROLES.AUTORIZADOR];
@@ -115,6 +121,45 @@ function LayoutChrome() {
         { duration: 7000 }
       );
     }
+  });
+
+  useRealtime([SOCKET_EVENTS.RECEIPT_UPDATED], (payload) => {
+    const req = payload?.request;
+    if (!req || req.receiptConfirmedById === user?.id) return;
+    todayResource.refresh();
+    if (payload?.receiptStatus === RECEIPT_STATUS.CONFIRMED) {
+      toast.success(
+        `${req.areaName} (${payload?.actorName || 'Solicitante'}) confirmó recibido el pedido #${req.id}.`,
+        { duration: 6000 }
+      );
+    } else if (payload?.receiptStatus === RECEIPT_STATUS.ISSUE) {
+      toast.error(
+        `Faltante/daño reportado en pedido #${req.id} (${req.areaName}): ${payload?.note || 'Revisar detalle'}`,
+        {
+          duration: 8000,
+          action: {
+            label: 'Revisar',
+            onClick: () => navigate('/today')
+          }
+        }
+      );
+    }
+  });
+
+  useRealtime([SOCKET_EVENTS.REQUEST_NUDGED], (payload) => {
+    const req = payload?.request;
+    if (!req || req.lastNudgeById === user?.id) return;
+    todayResource.refresh();
+    toast.info(
+      `Seguimiento solicitado · Pedido #${req.id} (${req.areaName})${payload?.note ? `: ${payload.note}` : ''}`,
+      {
+        duration: 7500,
+        action: {
+          label: 'Ver',
+          onClick: () => navigate('/today')
+        }
+      }
+    );
   });
 
   const visibleItems = NAV_ITEMS.filter((item) => !item.roles || item.roles.includes(user.role));

@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   ArrowRight,
+  BellRing,
+  BookmarkPlus,
   Building2,
   CalendarDays,
   CheckCircle2,
@@ -11,33 +14,45 @@ import {
   History,
   ImageOff,
   MapPin,
+  MessageCircle,
   PackageCheck,
   Pencil,
   Phone,
+  Plus,
+  Repeat2,
   ShieldCheck,
   ShieldOff,
   ShieldPlus,
   ShieldX,
   Sparkles,
   StickyNote,
+  Store,
   UserRound,
   X
 } from 'lucide-react';
 import { Button } from '../../../components/Button.jsx';
 import { Spinner } from '../../../components/Spinner.jsx';
 import { StatusBadge } from '../../../components/StatusBadge.jsx';
+import { useRealtime } from '../../../hooks/useSocket.jsx';
+import { suppliersApi } from '../../../services/suppliersService.js';
+import { templatesApi } from '../../../services/templatesService.js';
 import { toast } from '../../../store/toastStore.js';
-import { APPROVAL_STATUS, REQUEST_STATUS } from '../../../utils/constants.js';
+import { APPROVAL_STATUS, RECEIPT_STATUS, REQUEST_STATUS, SOCKET_EVENTS } from '../../../utils/constants.js';
 import { formatDate, formatDateTime, resolveAssetUrl, truncate } from '../../../utils/format.js';
+import { buildWhatsAppQuoteUrl } from '../../../utils/whatsapp.js';
 import { formatDuration, isTerminalStatus } from '../../../utils/workflow.js';
+import { SupplierFormModal } from '../../admin/components/SupplierFormModal.jsx';
 import { requestsApi } from '../services/requestsService.js';
 import { ApprovalBanner } from './ApprovalBanner.jsx';
 import { MiniTimeline } from './MiniTimeline.jsx';
+import { ReceiptBanner } from './ReceiptBanner.jsx';
 
 export function RequestDetailsSheet({
   request,
   canManage = false,
   canApprove = false,
+  canCreate = false,
+  canConfirmReceipt = false,
   onClose,
   onOpenStatusPicker,
   onOpenPartialDelivery,
@@ -45,12 +60,23 @@ export function RequestDetailsSheet({
   onApproveQuick,
   onRejectOpen,
   onCancelApproval,
+  onRepeatRequest,
+  onConfirmReceiptQuick,
+  onReportIssueOpen,
+  onResolveIssue,
+  onNudgeOpen,
   onUpdated
 }) {
   const open = Boolean(request);
   const [historyState, setHistoryState] = useState({ status: 'idle', items: [] });
   const [editingSupplier, setEditingSupplier] = useState(false);
   const [savingSupplier, setSavingSupplier] = useState(false);
+  const [suppliers, setSuppliers] = useState([]);
+  const [selectedSupplierId, setSelectedSupplierId] = useState('');
+  const [newSupplierOpen, setNewSupplierOpen] = useState(false);
+  const [savingTemplateOpen, setSavingTemplateOpen] = useState(false);
+  const [templateName, setTemplateName] = useState('');
+  const [savingTemplate, setSavingTemplate] = useState(false);
   const [supplierForm, setSupplierForm] = useState({
     supplierContact: '',
     supplierDetails: '',
@@ -60,12 +86,37 @@ export function RequestDetailsSheet({
   useEffect(() => {
     if (!open || !request) return;
     setEditingSupplier(false);
+    setSavingTemplateOpen(false);
+    setTemplateName('');
+    setSelectedSupplierId('');
     setSupplierForm({
       supplierContact: request.supplierContact || '',
       supplierDetails: request.supplierDetails || '',
       notes: request.notes || ''
     });
   }, [open, request?.id, request?.supplierContact, request?.supplierDetails, request?.notes]);
+
+  useEffect(() => {
+    if (!open || !canManage) return undefined;
+    let cancelled = false;
+    suppliersApi
+      .list()
+      .then((list) => {
+        if (!cancelled) setSuppliers(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open, canManage]);
+
+  useRealtime([SOCKET_EVENTS.SUPPLIER_CHANGED], () => {
+    if (!open || !canManage) return;
+    suppliersApi
+      .list()
+      .then((list) => setSuppliers(Array.isArray(list) ? list : []))
+      .catch(() => {});
+  });
 
   useEffect(() => {
     if (!open || !request?.id) return undefined;
@@ -118,6 +169,10 @@ export function RequestDetailsSheet({
   const hasSupplierOrNotes = Boolean(request.supplierContact || request.supplierDetails || request.notes);
   const terminal = isTerminalStatus(request.status);
   const willAutoQuote = request.status === REQUEST_STATUS.NO_PROCESADO;
+  const receiptEligible =
+    request.status === REQUEST_STATUS.ENTREGADO ||
+    request.status === REQUEST_STATUS.ENTREGA_PARCIAL ||
+    deliveredCount > 0;
 
   const totalElapsedMs = (() => {
     const startIso = historyState.items[0]?.createdAt || request.createdAt;
@@ -131,6 +186,60 @@ export function RequestDetailsSheet({
         : Date.now();
     return Number.isFinite(endMs) ? Math.max(0, endMs - startMs) : 0;
   })();
+
+  const applySavedSupplier = (supplierId) => {
+    setSelectedSupplierId(supplierId);
+    const chosen = suppliers.find((s) => String(s.id) === String(supplierId));
+    if (!chosen) return;
+    const detailsText = [chosen.name, chosen.category ? `(${chosen.category})` : '', chosen.notes]
+      .filter(Boolean)
+      .join(' · ');
+    setSupplierForm((prev) => ({
+      ...prev,
+      supplierContact: chosen.phone || prev.supplierContact,
+      supplierDetails: detailsText
+    }));
+  };
+
+  const selectedSupplier = suppliers.find((s) => String(s.id) === String(selectedSupplierId)) || null;
+  const whatsappPhone =
+    selectedSupplier?.phone ||
+    (editingSupplier ? supplierForm.supplierContact : request.supplierContact) ||
+    '';
+  const whatsappSupplierName =
+    selectedSupplier?.name ||
+    (editingSupplier ? supplierForm.supplierDetails : request.supplierDetails)?.split('·')[0]?.trim() ||
+    '';
+  const whatsappUrl = buildWhatsAppQuoteUrl(request, {
+    phone: whatsappPhone,
+    supplierName: whatsappSupplierName
+  });
+
+  const handleSaveAsTemplate = async (event) => {
+    event.preventDefault();
+    if (savingTemplate || templateName.trim().length < 2) return;
+    setSavingTemplate(true);
+    try {
+      await templatesApi.create({
+        areaId: request.areaId || undefined,
+        name: templateName.trim(),
+        items: items.map((item) => ({
+          quantity: Number(item.quantity) || 1,
+          description: item.description
+        })),
+        supplierContact: request.supplierContact || '',
+        supplierDetails: request.supplierDetails || '',
+        notes: request.notes || ''
+      });
+      toast.success(`Lista frecuente “${templateName.trim()}” guardada para ${request.areaName}.`);
+      setSavingTemplateOpen(false);
+      setTemplateName('');
+    } catch (error) {
+      toast.error(error?.message || 'No se pudo guardar la lista frecuente.');
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
 
   const handleSaveSupplier = async (event) => {
     event.preventDefault();
@@ -192,6 +301,50 @@ export function RequestDetailsSheet({
 
         <div className="sheet-body details-body">
           <ApprovalBanner request={request} detailed />
+          <ReceiptBanner request={request} detailed />
+
+          {canConfirmReceipt &&
+          receiptEligible &&
+          request.receiptStatus !== RECEIPT_STATUS.CONFIRMED &&
+          onConfirmReceiptQuick &&
+          onReportIssueOpen ? (
+            <div className="req-receipt-prompt">
+              <span className="req-receipt-prompt-text">
+                {request.receiptStatus === RECEIPT_STATUS.ISSUE
+                  ? '¿Ya se resolvió el faltante o daño reportado?'
+                  : '¿Tu departamento ya recibió esta entrega?'}
+              </span>
+              <div className="req-receipt-prompt-actions">
+                <button
+                  type="button"
+                  className="req-receipt-btn is-confirm"
+                  onClick={() => onConfirmReceiptQuick(request)}
+                >
+                  <CheckCircle2 size={14} aria-hidden="true" />
+                  <span>Confirmar recibido</span>
+                </button>
+                <button
+                  type="button"
+                  className="req-receipt-btn is-issue"
+                  onClick={() => {
+                    onClose?.();
+                    onReportIssueOpen(request);
+                  }}
+                >
+                  <AlertTriangle size={14} aria-hidden="true" />
+                  <span>Reportar faltante / daño</span>
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {canManage && request.receiptStatus === RECEIPT_STATUS.ISSUE && onResolveIssue ? (
+            <div className="details-approval-actions">
+              <Button size="sm" variant="secondary" onClick={() => onResolveIssue(request)}>
+                <CheckCircle2 size={15} aria-hidden="true" /> Marcar incidencia resuelta
+              </Button>
+            </div>
+          ) : null}
 
           {canManage && !terminal ? (
             <div className="details-approval-actions">
@@ -234,6 +387,73 @@ export function RequestDetailsSheet({
                 </Button>
               ) : null}
             </div>
+          ) : null}
+
+          <div className="details-quick-bar">
+            {!terminal && onNudgeOpen ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                className="details-nudge-btn"
+                onClick={() => {
+                  onClose?.();
+                  onNudgeOpen(request);
+                }}
+              >
+                <BellRing size={15} aria-hidden="true" /> Recordar a Compras
+              </Button>
+            ) : null}
+            {canCreate && onRepeatRequest ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  onClose?.();
+                  onRepeatRequest(request);
+                }}
+              >
+                <Repeat2 size={15} aria-hidden="true" /> Repetir solicitud
+              </Button>
+            ) : null}
+            {request.areaId ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setTemplateName((prev) => prev || `Lista ${request.areaName}`);
+                  setSavingTemplateOpen((prev) => !prev);
+                }}
+              >
+                <BookmarkPlus size={15} aria-hidden="true" /> Guardar lista frecuente
+              </Button>
+            ) : null}
+          </div>
+
+          {savingTemplateOpen ? (
+            <form className="details-template-form" onSubmit={handleSaveAsTemplate}>
+              <label htmlFor="det-template-name">Nombre de la lista frecuente ({request.areaName})</label>
+              <div className="details-template-row">
+                <input
+                  id="det-template-name"
+                  type="text"
+                  className="input"
+                  placeholder="Ej. Pedido semanal Cocina"
+                  maxLength={100}
+                  value={templateName}
+                  onChange={(event) => setTemplateName(event.target.value)}
+                  disabled={savingTemplate}
+                  autoFocus
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  loading={savingTemplate}
+                  disabled={templateName.trim().length < 2}
+                >
+                  Guardar
+                </Button>
+              </div>
+            </form>
           ) : null}
 
           {request.status !== REQUEST_STATUS.CANCELADO &&
@@ -406,6 +626,67 @@ export function RequestDetailsSheet({
                 ) : null}
               </div>
 
+              {canManage ? (
+                <div className="whatsapp-quote-box">
+                  {suppliers.length > 0 ? (
+                    <div className="whatsapp-supplier-row">
+                      <select
+                        className="input whatsapp-supplier-select"
+                        aria-label="Seleccionar proveedor guardado para cotizar"
+                        value={selectedSupplierId}
+                        onChange={(event) => applySavedSupplier(event.target.value)}
+                      >
+                        <option value="">
+                          {request.supplierContact
+                            ? 'Usar contacto actual del pedido'
+                            : 'Elegir proveedor guardado…'}
+                        </option>
+                        {suppliers.map((sup) => (
+                          <option key={sup.id} value={String(sup.id)}>
+                            {sup.name}
+                            {sup.category ? ` · ${sup.category}` : ''}
+                            {sup.phone ? ` (${sup.phone})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="whatsapp-add-sup-btn"
+                        onClick={() => setNewSupplierOpen(true)}
+                        title="Agregar nuevo proveedor al catálogo"
+                      >
+                        <Plus size={15} aria-hidden="true" />
+                      </button>
+                    </div>
+                  ) : null}
+
+                  <div className="whatsapp-actions-row">
+                    <a
+                      href={whatsappUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="whatsapp-quote-btn"
+                    >
+                      <MessageCircle size={16} aria-hidden="true" />
+                      <span>
+                        Cotizar por WhatsApp
+                        {selectedSupplier?.name ? ` · ${selectedSupplier.name}` : ''}
+                      </span>
+                      <ExternalLink size={13} aria-hidden="true" />
+                    </a>
+                    {suppliers.length === 0 ? (
+                      <button
+                        type="button"
+                        className="whatsapp-new-link"
+                        onClick={() => setNewSupplierOpen(true)}
+                      >
+                        <Store size={14} aria-hidden="true" /> + Guardar proveedor
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
               {editingSupplier ? (
                 <form className="details-supplier-form" onSubmit={handleSaveSupplier}>
                   {willAutoQuote ? (
@@ -417,6 +698,34 @@ export function RequestDetailsSheet({
                       </span>
                     </p>
                   ) : null}
+                  <div className="details-supplier-field">
+                    <div className="details-supplier-label-row">
+                      <label htmlFor="det-saved-supplier">Proveedor del catálogo</label>
+                      <button
+                        type="button"
+                        className="partial-link-btn"
+                        onClick={() => setNewSupplierOpen(true)}
+                      >
+                        + Nuevo proveedor
+                      </button>
+                    </div>
+                    <select
+                      id="det-saved-supplier"
+                      className="input"
+                      value={selectedSupplierId}
+                      onChange={(event) => applySavedSupplier(event.target.value)}
+                      disabled={savingSupplier}
+                    >
+                      <option value="">Escribir manualmente o elegir proveedor…</option>
+                      {suppliers.map((sup) => (
+                        <option key={sup.id} value={String(sup.id)}>
+                          {sup.name}
+                          {sup.category ? ` · ${sup.category}` : ''}
+                          {sup.phone ? ` (${sup.phone})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <div className="details-supplier-field">
                     <label htmlFor="det-supplier-contact">Contacto proveedor</label>
                     <input
@@ -603,6 +912,30 @@ export function RequestDetailsSheet({
           ) : null}
         </footer>
       </section>
+
+      <SupplierFormModal
+        open={newSupplierOpen}
+        supplier={null}
+        onClose={() => setNewSupplierOpen(false)}
+        onSaved={(created) => {
+          setNewSupplierOpen(false);
+          setSuppliers((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
+          setSelectedSupplierId(String(created.id));
+          const detailsText = [
+            created.name,
+            created.category ? `(${created.category})` : '',
+            created.notes
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          setSupplierForm((prev) => ({
+            ...prev,
+            supplierContact: created.phone || prev.supplierContact,
+            supplierDetails: detailsText
+          }));
+          toast.success(`Proveedor “${created.name}” guardado en el catálogo.`);
+        }}
+      />
     </div>,
     document.body
   );
