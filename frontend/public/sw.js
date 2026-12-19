@@ -1,5 +1,5 @@
 /* Service Worker de Compras PWA: caché del shell + notificaciones push. */
-const VERSION = 'compras-v1.0.0';
+const VERSION = 'compras-v1.1.0';
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const SHELL_URLS = [
@@ -81,7 +81,13 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
-// --- Web Push ---
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'GET_SW_VERSION' && event.ports?.[0]) {
+    event.ports[0].postMessage({ version: VERSION });
+  }
+});
+
+// --- Web Push (compatible con iOS Safari PWA y Android Chrome) ---
 self.addEventListener('push', (event) => {
   let data = {};
   try {
@@ -90,18 +96,36 @@ self.addEventListener('push', (event) => {
     data = { title: 'Compras', body: event.data ? event.data.text() : 'Tienes una actualización.' };
   }
 
-  const options = {
-    body: data.body || 'Tienes una actualización en Compras.',
+  const title = data.title || 'Compras';
+  const body = data.body || 'Tienes una actualización en Compras.';
+  const targetUrl = data.url || '/requests';
+  const minimalOptions = {
+    body,
     icon: '/icons/icon-192.png',
-    badge: '/icons/icon-192.png',
-    tag: data.tag || 'compras-update',
-    renotify: true,
-    data: { url: data.url || '/requests', type: data.type || 'general' },
-    vibrate: [120, 60, 120],
-    actions: [{ action: 'open', title: 'Abrir' }]
+    data: { url: targetUrl, type: data.type || 'general' }
   };
 
-  event.waitUntil(self.registration.showNotification(data.title || 'Compras', options));
+  const fullOptions = {
+    ...minimalOptions,
+    badge: '/icons/icon-192.png',
+    tag: data.tag || `compras-${Date.now()}`
+  };
+
+  event.waitUntil(
+    self.registration
+      .showNotification(title, fullOptions)
+      .catch(() => self.registration.showNotification(title, minimalOptions))
+      .then(() =>
+        self.clients
+          .matchAll({ type: 'window', includeUncontrolled: true })
+          .then((clients) => {
+            clients.forEach((client) => {
+              client.postMessage({ type: 'PUSH_RECEIVED', payload: { title, body, url: targetUrl } });
+            });
+          })
+          .catch(() => {})
+      )
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {

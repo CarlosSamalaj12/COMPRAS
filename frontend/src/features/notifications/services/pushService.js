@@ -21,6 +21,39 @@ export function pushSupport() {
   return { supported, isIOS: isIOSDevice(), standalone: isStandaloneMode() };
 }
 
+function detectProviderLabel(endpoint = '') {
+  if (!endpoint) return '';
+  try {
+    const host = new URL(endpoint).hostname.toLowerCase();
+    if (host.includes('push.apple.com')) return 'Apple APNs';
+    if (host.includes('fcm.googleapis.com') || host.includes('android.googleapis.com')) return 'Google FCM';
+    if (host.includes('push.services.mozilla.com')) return 'Mozilla Push';
+    if (host.includes('notify.windows.com')) return 'Windows WNS';
+    return host;
+  } catch {
+    return '';
+  }
+}
+
+async function querySwVersion(registration) {
+  const worker = registration?.active;
+  if (!worker || typeof MessageChannel === 'undefined') return '';
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const timer = window.setTimeout(() => resolve('v1.0.0 (anterior)'), 500);
+    channel.port1.onmessage = (event) => {
+      window.clearTimeout(timer);
+      resolve(event.data?.version || '');
+    };
+    try {
+      worker.postMessage({ type: 'GET_SW_VERSION' }, [channel.port2]);
+    } catch {
+      window.clearTimeout(timer);
+      resolve('');
+    }
+  });
+}
+
 export async function getPushState() {
   const { supported, isIOS, standalone } = pushSupport();
   if (!supported) {
@@ -30,6 +63,8 @@ export async function getPushState() {
       subscribed: false,
       isIOS,
       standalone,
+      provider: '',
+      swVersion: '',
       message: 'Este navegador no soporta notificaciones push.'
     };
   }
@@ -37,10 +72,12 @@ export async function getPushState() {
   let registration;
   try {
     registration = await navigator.serviceWorker.ready;
+    registration.update().catch(() => {});
   } catch {
     registration = null;
   }
   const subscription = registration ? await registration.pushManager.getSubscription() : null;
+  const swVersion = registration ? await querySwVersion(registration) : '';
 
   return {
     supported: true,
@@ -48,6 +85,8 @@ export async function getPushState() {
     subscribed: Boolean(subscription),
     isIOS,
     standalone,
+    provider: detectProviderLabel(subscription?.endpoint || ''),
+    swVersion,
     message: null
   };
 }
@@ -61,7 +100,11 @@ export async function enablePush() {
     throw new Error('En iPhone o iPad primero agrega Compras a la pantalla de inicio y abre la app desde ahí.');
   }
   if (Notification.permission === 'denied') {
-    throw new Error('Las notificaciones están bloqueadas. Actívalas en los ajustes del navegador o del sistema.');
+    throw new Error(
+      isIOS
+        ? 'Las notificaciones están bloqueadas. Ve a Ajustes → Notificaciones → Compras y actívalas.'
+        : 'El navegador bloqueó las notificaciones para este sitio. Haz clic en el ícono de ajustes/candado junto a la dirección web → Notificaciones → Permitir y recarga la página.'
+    );
   }
 
   const config = await apiRequest('/api/push/public-key');
@@ -71,7 +114,13 @@ export async function enablePush() {
 
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') {
-    throw new Error('No se concedió el permiso de notificaciones.');
+    throw new Error(
+      permission === 'denied'
+        ? isIOS
+          ? 'Permiso denegado. Actívalo en Ajustes → Notificaciones → Compras.'
+          : 'Permiso bloqueado en este navegador. Haz clic en el ícono junto a la URL (barra de dirección) → Notificaciones → Permitir y vuelve a intentar.'
+        : 'No se concedió el permiso (el cuadro fue cerrado o bloqueado por el navegador). Haz clic en el ícono de permisos junto a la URL y permite Notificaciones.'
+    );
   }
 
   const registration = await navigator.serviceWorker.ready;
@@ -114,6 +163,29 @@ export async function disablePush() {
   return getPushState();
 }
 
-export async function sendTestPush() {
-  return apiRequest('/api/push/test', { method: 'POST' });
+export async function sendTestPush({ delaySeconds = 0 } = {}) {
+  let endpoint = '';
+  if ('serviceWorker' in navigator) {
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription();
+      if (subscription) {
+        endpoint = subscription.endpoint;
+        // Re-sincroniza silenciosamente por si el servidor se reinició o cambió de base de datos.
+        await apiRequest('/api/push/subscriptions', {
+          method: 'POST',
+          body: { subscription: subscription.toJSON(), userAgent: navigator.userAgent }
+        }).catch(() => {});
+      }
+    } catch {
+      // Si no se puede leer la suscripción local, el backend probará las registradas del usuario.
+    }
+  }
+  return apiRequest('/api/push/test', {
+    method: 'POST',
+    body: {
+      ...(endpoint ? { endpoint } : {}),
+      ...(delaySeconds > 0 ? { delaySeconds } : {})
+    }
+  });
 }

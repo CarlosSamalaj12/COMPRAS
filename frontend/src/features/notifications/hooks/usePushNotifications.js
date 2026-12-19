@@ -12,8 +12,11 @@ export function usePushNotifications() {
     data: null,
     error: null
   });
-  const [busy, setBusy] = useState(null); // 'enabling' | 'disabling' | 'testing'
+  const [busy, setBusy] = useState(null); // 'enabling' | 'disabling' | 'testing' | 'testing-delayed'
   const [message, setMessage] = useState(null);
+  const [lastDelivery, setLastDelivery] = useState(null);
+  const [lastReceived, setLastReceived] = useState(null);
+  const [countdown, setCountdown] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -27,6 +30,26 @@ export function usePushNotifications() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return undefined;
+    const onSwMessage = (event) => {
+      if (event.data?.type === 'PUSH_RECEIVED') {
+        setLastReceived({
+          at: new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          title: event.data.payload?.title || 'Compras'
+        });
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+  }, []);
+
+  useEffect(() => {
+    if (countdown <= 0) return undefined;
+    const timer = window.setTimeout(() => setCountdown((c) => Math.max(0, c - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [countdown]);
 
   const enable = async () => {
     setBusy('enabling');
@@ -65,11 +88,38 @@ export function usePushNotifications() {
     setBusy('testing');
     setMessage(null);
     try {
-      await sendTestPush();
-      setMessage({ type: 'success', text: 'Notificación de prueba enviada. Revisa tu dispositivo.' });
+      const result = await sendTestPush({ delaySeconds: 0 });
+      setLastDelivery({
+        provider: result?.provider || state.data?.provider || 'Push',
+        statusCode: result?.statusCode || 201,
+        at: new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      });
+      setMessage({
+        type: 'success',
+        text: `Enviada vía ${result?.provider || 'Push'} (HTTP ${result?.statusCode || 201}). En iPhone, si la app está abierta o hay Modo de Concentración activo, usa «Probar en 5 seg» y bloquea la pantalla.`
+      });
       return true;
     } catch (error) {
       setMessage({ type: 'error', text: error?.message || 'No se pudo enviar la notificación de prueba.' });
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const testDelayed = async (seconds = 5) => {
+    setBusy('testing-delayed');
+    setMessage(null);
+    try {
+      const result = await sendTestPush({ delaySeconds: seconds });
+      setCountdown(seconds);
+      setMessage({
+        type: 'success',
+        text: `Aviso programado en ${seconds} segundos (${result?.provider || 'Push'}). Minimiza la app o bloquea tu pantalla ahora para ver el banner.`
+      });
+      return true;
+    } catch (error) {
+      setMessage({ type: 'error', text: error?.message || 'No se pudo programar la notificación de prueba.' });
       return false;
     } finally {
       setBusy(null);
@@ -80,9 +130,13 @@ export function usePushNotifications() {
     ...state,
     busy,
     message,
+    lastDelivery,
+    lastReceived,
+    countdown,
     enable,
     disable,
     test,
+    testDelayed,
     reload: load,
     clearMessage: () => setMessage(null)
   };

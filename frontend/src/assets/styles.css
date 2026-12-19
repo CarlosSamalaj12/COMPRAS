@@ -8870,3 +8870,16 @@ input[type='date'].input {
   gap: 7px;
   color: var(--danger) !important;
 }
+
+
+/* Diagnóstico técnico discreto de Push */
+.push-diag-line {
+  margin-top: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}

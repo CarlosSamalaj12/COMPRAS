@@ -70,13 +70,27 @@ function validateSubscription(subscription) {
   return { endpoint, p256dh, auth };
 }
 
-async function sendToSubscription(row, payload) {
+function detectPushProvider(endpoint = '') {
   try {
-    await webpush.sendNotification(toWebPushSubscription(row), JSON.stringify(payload), {
+    const host = new URL(endpoint).hostname.toLowerCase();
+    if (host.includes('push.apple.com')) return 'Apple APNs';
+    if (host.includes('fcm.googleapis.com') || host.includes('android.googleapis.com')) return 'Google FCM';
+    if (host.includes('push.services.mozilla.com')) return 'Mozilla Push';
+    if (host.includes('notify.windows.com')) return 'Windows WNS';
+    return host;
+  } catch {
+    return 'Proveedor push';
+  }
+}
+
+async function sendToSubscription(row, payload) {
+  const provider = detectPushProvider(row.endpoint);
+  try {
+    const response = await webpush.sendNotification(toWebPushSubscription(row), JSON.stringify(payload), {
       TTL: 3600,
       urgency: payload.urgency || 'high'
     });
-    return { sent: true, expired: false, statusCode: 201, detail: '' };
+    return { sent: true, expired: false, statusCode: response?.statusCode || 201, detail: '', provider };
   } catch (error) {
     const statusCode = error?.statusCode ?? 0;
     const detail = String(error?.body || error?.message || '').slice(0, 180);
@@ -86,13 +100,13 @@ async function sendToSubscription(row, payload) {
       const ageMs = row.createdAt ? Date.now() - new Date(row.createdAt).getTime() : Number.POSITIVE_INFINITY;
       const shouldRemove = statusCode === 410 || ageMs > 60_000;
       console.warn(
-        `[push] Suscripción ${row.id} ${statusCode === 410 ? 'expirada' : 'desconocida'} (${statusCode}); ${shouldRemove ? 'se elimina' : 'se conserva por ser reciente'}: ${detail}`
+        `[push] Suscripción ${row.id} (${provider}) ${statusCode === 410 ? 'expirada' : 'desconocida'} (${statusCode}); ${shouldRemove ? 'se elimina' : 'se conserva por ser reciente'}: ${detail}`
       );
       if (shouldRemove) pushSubscriptionModel.removeById(row.id);
-      return { sent: false, expired: shouldRemove, statusCode, detail };
+      return { sent: false, expired: shouldRemove, statusCode, detail, provider };
     }
-    console.error(`[push] Error al enviar a la suscripción ${row.id}:`, statusCode || error?.message, detail);
-    return { sent: false, expired: false, statusCode, detail };
+    console.error(`[push] Error al enviar a la suscripción ${row.id} (${provider}):`, statusCode || error?.message, detail);
+    return { sent: false, expired: false, statusCode, detail, provider };
   }
 }
 
@@ -136,7 +150,7 @@ export const pushService = {
     };
   },
 
-  async sendTest(user, { endpoint = '' } = {}) {
+  async sendTest(user, { endpoint = '', delaySeconds = 0 } = {}) {
     assertConfigured();
     const allSubscriptions = pushSubscriptionModel.listByUserId(user.id);
     if (allSubscriptions.length === 0) {
@@ -159,15 +173,42 @@ export const pushService = {
       );
     }
 
-    const payload = {
+    const provider = detectPushProvider(targets[0]?.endpoint || '');
+    const delay = Math.max(0, Math.min(15, Math.floor(Number(delaySeconds) || 0)));
+
+    const buildPayload = () => ({
       title: 'Compras · Prueba de aviso',
       body: `Hola ${user.name}, tus notificaciones push están funcionando correctamente.`,
       url: '/profile',
       tag: `push-test-${Date.now()}`,
       type: 'push:test',
       urgency: 'high'
-    };
-    const results = await Promise.all(targets.map((row) => sendToSubscription(row, payload)));
+    });
+
+    if (delay > 0) {
+      setTimeout(() => {
+        const payload = buildPayload();
+        void Promise.all(targets.map((row) => sendToSubscription(row, payload)))
+          .then((results) => {
+            const ok = results.filter((r) => r.sent).length;
+            console.log(
+              `[push] Prueba diferida (${delay}s) para usuario ${user.id} (${provider}): ${ok}/${results.length} enviados.`
+            );
+          })
+          .catch((err) => console.error('[push] Prueba diferida falló:', err));
+      }, delay * 1000).unref();
+
+      return {
+        scheduled: true,
+        delaySeconds: delay,
+        provider,
+        sent: 0,
+        failed: 0,
+        statusCode: 202
+      };
+    }
+
+    const results = await Promise.all(targets.map((row) => sendToSubscription(row, buildPayload())));
     const sent = results.filter((result) => result.sent).length;
 
     if (sent === 0) {
@@ -175,12 +216,21 @@ export const pushService = {
       const isBadJwt =
         firstFail?.statusCode === 400 && /BadJwtToken|VapidPkHashMismatch|InvalidToken/i.test(firstFail.detail || '');
       const hint = isBadJwt
-        ? 'El servidor de Apple rechazó el certificado VAPID (revisa VAPID_SUBJECT en el servidor para usar un correo o dominio HTTPS real, no .local).'
+        ? `${provider} rechazó el certificado VAPID (HTTP 400). Revisa VAPID_SUBJECT en el servidor.`
         : firstFail?.statusCode === 410 || firstFail?.statusCode === 404
-          ? 'La suscripción de este dispositivo expiró. Toca «Desactivar» y vuelve a activar las notificaciones.'
-          : 'No se pudo entregar la notificación a este dispositivo. Desactiva y vuelve a activar las notificaciones.';
+          ? `La suscripción en ${provider} expiró (HTTP ${firstFail.statusCode}). Desactiva y vuelve a activar las notificaciones.`
+          : `No se pudo entregar el aviso en ${provider}${firstFail?.statusCode ? ` (HTTP ${firstFail.statusCode})` : ''}. Desactiva y vuelve a activar las notificaciones.`;
       throw new AppError(502, 'PUSH_SEND_FAILED', hint);
     }
-    return { sent, failed: results.length - sent };
+
+    const firstOk = results.find((result) => result.sent);
+    return {
+      scheduled: false,
+      delaySeconds: 0,
+      provider: firstOk?.provider || provider,
+      statusCode: firstOk?.statusCode || 201,
+      sent,
+      failed: results.length - sent
+    };
   }
 };
