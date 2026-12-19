@@ -5,8 +5,40 @@ import { AppError, badRequest } from '../utils/AppError.js';
 
 const configured = Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY);
 
+/**
+ * Apple APNs (web.push.apple.com) rechaza subjects con dominios `.local` o `localhost` (400 BadJwtToken).
+ * Si VAPID_SUBJECT apunta a un dominio local pero existe un dominio HTTPS real en PUBLIC_BASE_URL
+ * o CORS_ORIGINS, usamos ese dominio HTTPS automáticamente para garantizar entrega en iPhone/iPad.
+ */
+function resolveVapidSubject() {
+  const raw = String(env.VAPID_SUBJECT || '').trim();
+  const isLocalSubject = !raw || /(\.local\b|localhost\b|127\.0\.0\.1)/i.test(raw);
+  if (!isLocalSubject) return raw;
+
+  const candidates = [env.PUBLIC_BASE_URL, ...env.corsOrigins, ...env.webAuthnOrigins];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === 'https:' && !/(\.local$|localhost$|^\d+\.\d+\.\d+\.\d+$)/i.test(parsed.hostname)) {
+        return parsed.origin;
+      }
+    } catch {
+      // Ignora URLs no válidas.
+    }
+  }
+  return raw || 'mailto:admin@compras.local';
+}
+
+const vapidSubject = resolveVapidSubject();
+
 if (configured) {
-  webpush.setVapidDetails(env.VAPID_SUBJECT, env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY);
+  webpush.setVapidDetails(vapidSubject, env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY);
+  if (/(\.local\b|localhost\b)/i.test(vapidSubject)) {
+    console.warn(
+      `[push] VAPID_SUBJECT usa un dominio local (${vapidSubject}). Apple APNs (iPhone/iPad) puede rechazar envíos; configura un correo o dominio HTTPS real en VAPID_SUBJECT.`
+    );
+  }
 } else {
   console.warn('[push] Web Push desactivado: faltan VAPID_PUBLIC_KEY y VAPID_PRIVATE_KEY en .env');
 }
@@ -42,24 +74,25 @@ async function sendToSubscription(row, payload) {
   try {
     await webpush.sendNotification(toWebPushSubscription(row), JSON.stringify(payload), {
       TTL: 3600,
-      urgency: payload.urgency || 'normal'
+      urgency: payload.urgency || 'high'
     });
-    return { sent: true, expired: false };
+    return { sent: true, expired: false, statusCode: 201, detail: '' };
   } catch (error) {
-    const statusCode = error?.statusCode;
+    const statusCode = error?.statusCode ?? 0;
+    const detail = String(error?.body || error?.message || '').slice(0, 180);
     if (statusCode === 404 || statusCode === 410) {
       // 410 = suscripción expirada. Un 404 en una suscripción recién creada puede ser
       // propagación del servicio push: se conserva para permitir reintentar la prueba.
       const ageMs = row.createdAt ? Date.now() - new Date(row.createdAt).getTime() : Number.POSITIVE_INFINITY;
       const shouldRemove = statusCode === 410 || ageMs > 60_000;
       console.warn(
-        `[push] Suscripción ${row.id} ${statusCode === 410 ? 'expirada' : 'desconocida'} (${statusCode}); ${shouldRemove ? 'se elimina' : 'se conserva por ser reciente'}: ${String(error.body || error.message).slice(0, 160)}`
+        `[push] Suscripción ${row.id} ${statusCode === 410 ? 'expirada' : 'desconocida'} (${statusCode}); ${shouldRemove ? 'se elimina' : 'se conserva por ser reciente'}: ${detail}`
       );
       if (shouldRemove) pushSubscriptionModel.removeById(row.id);
-      return { sent: false, expired: shouldRemove };
+      return { sent: false, expired: shouldRemove, statusCode, detail };
     }
-    console.error(`[push] Error al enviar a la suscripción ${row.id}:`, statusCode || error?.message);
-    return { sent: false, expired: false };
+    console.error(`[push] Error al enviar a la suscripción ${row.id}:`, statusCode || error?.message, detail);
+    return { sent: false, expired: false, statusCode, detail };
   }
 }
 
@@ -103,33 +136,50 @@ export const pushService = {
     };
   },
 
-  async sendTest(user) {
+  async sendTest(user, { endpoint = '' } = {}) {
     assertConfigured();
-    const subscriptions = pushSubscriptionModel.listByUserId(user.id);
-    if (subscriptions.length === 0) {
+    const allSubscriptions = pushSubscriptionModel.listByUserId(user.id);
+    if (allSubscriptions.length === 0) {
       throw new AppError(
         400,
         'PUSH_NOT_SUBSCRIBED',
-        'Este usuario no tiene dispositivos suscritos. Activa las notificaciones primero.'
+        'Este usuario no tiene dispositivos suscritos. Desactiva y vuelve a activar las notificaciones.'
+      );
+    }
+
+    const targets = endpoint
+      ? allSubscriptions.filter((row) => row.endpoint === endpoint)
+      : allSubscriptions;
+
+    if (endpoint && targets.length === 0) {
+      throw new AppError(
+        400,
+        'PUSH_DEVICE_NOT_SYNCED',
+        'Este dispositivo no está registrado en el servidor. Toca «Desactivar» y vuelve a activar las notificaciones.'
       );
     }
 
     const payload = {
-      title: 'Notificaciones activas',
-      body: `Hola ${user.name}, este es un aviso de prueba de Compras.`,
+      title: 'Compras · Prueba de aviso',
+      body: `Hola ${user.name}, tus notificaciones push están funcionando correctamente.`,
       url: '/profile',
-      tag: 'push-test',
-      type: 'push:test'
+      tag: `push-test-${Date.now()}`,
+      type: 'push:test',
+      urgency: 'high'
     };
-    const results = await Promise.all(subscriptions.map((row) => sendToSubscription(row, payload)));
+    const results = await Promise.all(targets.map((row) => sendToSubscription(row, payload)));
     const sent = results.filter((result) => result.sent).length;
 
     if (sent === 0) {
-      throw new AppError(
-        502,
-        'PUSH_SEND_FAILED',
-        'No se pudo entregar la notificación. Revisa los permisos del dispositivo e intenta reactivarla.'
-      );
+      const firstFail = results.find((result) => !result.sent);
+      const isBadJwt =
+        firstFail?.statusCode === 400 && /BadJwtToken|VapidPkHashMismatch|InvalidToken/i.test(firstFail.detail || '');
+      const hint = isBadJwt
+        ? 'El servidor de Apple rechazó el certificado VAPID (revisa VAPID_SUBJECT en el servidor para usar un correo o dominio HTTPS real, no .local).'
+        : firstFail?.statusCode === 410 || firstFail?.statusCode === 404
+          ? 'La suscripción de este dispositivo expiró. Toca «Desactivar» y vuelve a activar las notificaciones.'
+          : 'No se pudo entregar la notificación a este dispositivo. Desactiva y vuelve a activar las notificaciones.';
+      throw new AppError(502, 'PUSH_SEND_FAILED', hint);
     }
     return { sent, failed: results.length - sent };
   }

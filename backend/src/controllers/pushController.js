@@ -22,7 +22,8 @@ export const pushController = {
   }),
 
   test: asyncHandler(async (req, res) => {
-    const result = await pushService.sendTest(req.user);
+    const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
+    const result = await pushService.sendTest(req.user, { endpoint });
     return sendSuccess(res, result, { message: 'Notificación de prueba enviada.' });
   })
 };
